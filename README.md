@@ -1,6 +1,6 @@
 # my-cookbook
 
-MkDocs cookbook site for `https://gabbys-cookbook.perezdev.com`, with a
+MkDocs cookbook site for `https://cook.perezdev.com`, with a
 production container image and a Docker Compose deploy target for a Hetzner VM.
 
 ## Local development
@@ -39,14 +39,14 @@ docker network create perezdev_proxy
 
 In the existing Cloudflare/proxy stack, route the public hostname to this app:
 
-- Hostname: `gabbys-cookbook.perezdev.com`
+- Hostname: `cook.perezdev.com`
 - Type: `HTTP`
 - Service URL: `http://my-cookbook:8789`
 
 Then create a Cloudflare Access self-hosted application for the private upload
 surface:
 
-- Application domain: `gabbys-cookbook.perezdev.com`
+- Application domain: `cook.perezdev.com`
 - Protected paths:
   - `/submit*`
   - `/admin/*`
@@ -60,7 +60,7 @@ Then build and start the site:
 docker compose up --build -d
 ```
 
-Open `https://gabbys-cookbook.perezdev.com` after the proxy route is active.
+Open `https://cook.perezdev.com` after the proxy route is active.
 The production service is intentionally not published on a host port.
 `my-cookbook:8789` is only reachable by containers on `perezdev_proxy`.
 
@@ -121,9 +121,9 @@ host computer or browser can resolve.
 
 ## Recipe image submissions
 
-- Users submit batches at `https://gabbys-cookbook.perezdev.com/submit/`.
+- Users submit batches at `https://cook.perezdev.com/submit/`.
 - Review and delete submissions at
-  `https://gabbys-cookbook.perezdev.com/admin/uploads/`.
+  `https://cook.perezdev.com/admin/uploads/`.
 - The submit, review, and upload API routes should be protected by Cloudflare
   Access in the Cloudflare dashboard/proxy layer. The upload API trusts that
   anything reaching `/api/*` came through that protected route.

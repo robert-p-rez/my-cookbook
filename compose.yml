@@ -36,7 +36,7 @@ services:
       - path: .env
         required: false
     environment:
-      ALLOWED_ORIGIN: "https://gabbys-cookbook.perezdev.com"
+      ALLOWED_ORIGIN: "https://cook.perezdev.com"
       UPLOAD_ROOT: /data/uploads
     expose:
       - "8790"

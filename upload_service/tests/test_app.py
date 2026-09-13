@@ -8,7 +8,7 @@ from PIL import Image
 from upload_service.app import Settings, create_app
 
 
-ORIGIN = "https://gabbys-cookbook.perezdev.com"
+ORIGIN = "https://cook.perezdev.com"
 
 
 def image_bytes(color: str = "tomato") -> bytes:
