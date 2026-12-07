@@ -179,11 +179,24 @@ Validated mode is the recommended one, and it is deliberately paired with
 attribution and revocation rather than pre-screening:
 
 1. **Cloudflare Access application** for `cook.perezdev.com` covering
-   `/submit*` **and** `/api/submissions`, policy Allow with **One-time PIN**,
-   session duration long (a month or more) so each person proves their address
-   once per device. Keep it separate from `/admin/*` — merging them means every
-   relative who can submit can also delete things.
+   `/submit*` **only**, policy Allow with **One-time PIN**, session duration
+   long (a month or more). Keep it separate from `/admin/*` — merging them means
+   every relative who can submit can also delete things. Do **not** include
+   `/api/*` or `/s/*`: the API is what a personal link talks to, and putting it
+   behind Access would make those links prompt for a sign-in again.
 2. **`SUBMIT_REQUIRES_IDENTITY=true`** in the service.
+
+#### Personal links
+
+The first time someone gets through Cloudflare, the form hands them a personal
+link of the form `https://cook.perezdev.com/s/<guid>`, with a **Copy my link**
+button and a draggable link for the bookmarks bar. That path is deliberately
+outside the Access application, so opening it needs no Cloudflare round-trip: it
+plants the GUID cookie and the page knows who they are.
+
+The link is a bearer credential — anyone holding it is treated as that person —
+so treat it like a spare key. Revoke it by denying them on the review page,
+which also deletes what they sent.
 
 Attribution is the point of the validated mode. Everyone who confirms an
 address gets a GUID, every submission records the address that sent it, and the
@@ -196,11 +209,9 @@ address, so it holds however they come back — including on the GUID cookie.
 "SUBMIT_REQUIRES_IDENTITY": "true"
 ```
 
-then `docker compose up -d --no-deps upload-api`. Order matters: the identity
-header is only trustworthy on paths Cloudflare Access actually covers, because a
-client that can reach the origin directly could send
-`Cf-Access-Authenticated-User-Email` itself. Create the Access application —
-covering `/api/submissions`, not just the page — before flipping the switch.
+then `docker compose up -d --no-deps upload-api`. Order matters: until the
+Access application exists, nothing populates the identity header that
+`/submit/whoami` reads, so every submission is refused. Create the app first.
 
 For the record on the LAN portal: `cookbook.home.arpa` is a Caddy route on
 `10.0.0.6`, but it proxies to the *dev* stack on `10.0.0.44:8789`, not to the
