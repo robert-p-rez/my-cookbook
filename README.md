@@ -114,14 +114,16 @@ recreate it.
   proxy service URL above rather than pointing a proxied DNS record directly to
   `:8789`.
 
-## Recipe image submissions
+## Recipe submissions
 
 Submitting is public; reviewing is private. The two surfaces are separate, and
 the split is enforced in the API, not only in the Cloudflare dashboard.
 
 Public — no sign-in, for anyone with the link:
 
-- Submit batches at `https://cook.perezdev.com/submit/`.
+- Send recipe material at `https://cook.perezdev.com/submit/`: photos of a card
+  or clipping, a PDF (a browser print-to-PDF of a recipe page works), a link,
+  or any combination. At least one file or a link is required.
 - `GET /api/health`, `POST /api/submissions`.
 - Writes are checked against `Origin` (so another site cannot post through a
   visitor's browser) and rate limited per client, 5 submissions per 10 minutes
@@ -143,14 +145,20 @@ Admin — requires Cloudflare Access, fail-closed:
 
 Other details:
 
-- Images and manifests live in private storage and are never served directly by
-  Nginx: the named volume `my-cookbook_cookbook-uploads` here, and the bind
-  mount `/opt/desktop-services/data/cookbook-uploads` on `10.0.0.6`.
+- Uploaded files and manifests live in private storage and are never served
+  directly by Nginx: the named volume `my-cookbook_cookbook-uploads` here, and
+  the bind mount `/opt/desktop-services/data/cookbook-uploads` on `10.0.0.6`.
 - `ALLOWED_ORIGIN` accepts a comma-separated list, for the public hostname and
   any LAN portal (default `https://cook.perezdev.com,https://cookbook.home.arpa`).
-- The upload API accepts validated JPEG, PNG, and WebP files, with a maximum of
-  20 images per submission, 15 MB per image, and 90 MB per batch. The batch
-  limit stays below Cloudflare's 100 MB request limit on Free and Pro plans.
+- The upload API sniffs content rather than trusting the client's
+  `Content-Type`, and accepts JPEG, PNG, WebP, and PDF. Limits: 20 files per
+  submission, 15 MB per image, 25 MB per PDF, 90 MB per batch — the batch limit
+  stays under Cloudflare's 100 MB request limit on Free and Pro plans. PDFs are
+  parsed with `pypdf`, so a file that will not open is rejected, and are capped
+  at 100 pages.
+- PDFs are handed back to the reviewer inline and `sandbox`-ed with a CSP plus
+  `nosniff`, so an uploaded document cannot act as a same-origin page even
+  though it is served from the site's own origin.
 - Delete each submission from the review page after its recipe has been added
   to the cookbook.
 
