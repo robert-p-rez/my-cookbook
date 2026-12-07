@@ -15,3 +15,6 @@ site/
 
 # Visual Studio
 .vs/
+
+# Local run override (publishes nginx on the host; production publishes no port)
+compose.localtest.yml
