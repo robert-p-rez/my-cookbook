@@ -71,6 +71,23 @@ def admin_client(tmp_path, **overrides) -> TestClient:
     return identified_client(tmp_path, ADMIN_EMAIL, **overrides)
 
 
+def lan_client(tmp_path, **overrides) -> TestClient:
+    """Someone indoors: no identity of their own, but the listener they arrived
+    on — published on loopback only, reached solely by the LAN portal — says
+    they are on the house network. This is the header nginx sets from the
+    listening port, not one a client can send."""
+    settings = Settings(
+        upload_root=tmp_path,
+        allowed_origins=(ORIGIN, LAN_ORIGIN),
+        **overrides,
+    )
+    return TestClient(
+        create_app(settings),
+        base_url=ORIGIN,
+        headers={"Origin": ORIGIN, "X-Ingress": "lan"},
+    )
+
+
 def submit(client: TestClient, title: str = "Test recipe", files=None, **data):
     if files is None:
         files = [photo()]
@@ -577,6 +594,59 @@ def test_an_unknown_personal_link_is_treated_as_anonymous(tmp_path) -> None:
         ).status_code
         == 403
     )
+
+
+# --- the house door: indoors is the credential ----------------------------
+
+
+def test_the_lan_door_identifies_you_as_home(tmp_path) -> None:
+    who = lan_client(tmp_path).get("/api/submitter").json()
+
+    assert who["identified"] is True
+    assert who["email"] == "home@local"
+    assert who["via"] == "lan"
+
+
+def test_the_lan_door_satisfies_required_identity(tmp_path) -> None:
+    client = lan_client(tmp_path, require_identity=True)
+
+    response = submit(client, "From the kitchen")
+
+    assert response.status_code == 201, response.text
+    listed = admin_client(tmp_path).get("/admin/api/submissions").json()["submissions"][0]
+    assert listed["submitted_by"] == "home@local"
+
+
+def test_the_public_door_is_still_a_stranger(tmp_path) -> None:
+    """Spelled out because this is the whole security boundary: the same
+    request without the LAN marker gets nothing."""
+    client = public_client(tmp_path, require_identity=True)
+
+    assert client.get("/api/submitter").json()["identified"] is False
+    assert submit(client, "From outside").status_code == 403
+
+
+def test_a_personal_identity_beats_the_lan_default(tmp_path) -> None:
+    guid = submit(identified_client(tmp_path, "aunt@example.com"), "First").cookies.get(
+        SUBMITTER_COOKIE
+    )
+    assert guid
+
+    who = lan_client(tmp_path).get(f"/api/submitter?k={guid}").json()
+
+    assert who["email"] == "aunt@example.com"
+    assert who["via"] == "link"
+
+
+def test_denying_home_stops_lan_submissions(tmp_path) -> None:
+    client = lan_client(tmp_path)
+    assert submit(client, "First").status_code == 201
+
+    reviewer = admin_client(tmp_path)
+    guid = reviewer.get("/admin/api/submitters").json()["submitters"][0]["guid"]
+    reviewer.post(f"/admin/api/submitters/{guid}/deny")
+
+    assert submit(client, "Again").status_code == 403
 
 
 # --- admin surface: must fail closed -------------------------------------

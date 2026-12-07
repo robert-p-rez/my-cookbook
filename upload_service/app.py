@@ -102,6 +102,7 @@ class Settings:
     rate_limit_window_seconds: int = 600
     submitter_allowlist: tuple[str, ...] = ()
     require_identity: bool = False
+    lan_submitter_email: str = "home@local"
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -127,6 +128,9 @@ class Settings:
             submitter_allowlist=allowlist,
             require_identity=os.environ.get("SUBMIT_REQUIRES_IDENTITY", "").strip().lower()
             in {"1", "true", "yes", "on"},
+            lan_submitter_email=os.environ.get(
+                "LAN_SUBMITTER_EMAIL", "home@local"
+            ).strip().lower(),
         )
 
 
@@ -393,6 +397,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         record = registry.by_guid(guid) if guid else None
         if record:
             return {"email": record["email"], "via": via, "guid": record["guid"]}
+
+        # Nothing personal, but the request came in over the loopback listener,
+        # which means it arrived through the LAN portal on the house network —
+        # not through the tunnel. Being indoors is the credential; asking for
+        # one here would defeat the point of the portal. nginx sets this header
+        # from the listening port, so it cannot be forged from outside.
+        if request.headers.get("x-ingress", "").strip().lower() == "lan":
+            return {"email": settings.lan_submitter_email, "via": "lan", "guid": ""}
+
         return {"email": "", "via": "none", "guid": ""}
 
     def refusal_for(caller: dict[str, str]) -> str:

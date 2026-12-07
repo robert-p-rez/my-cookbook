@@ -222,6 +222,37 @@ posting through a visitor's browser, and bulk abuse. Cloudflare Turnstile is
 worth adding alongside an allow-list, but it is not a substitute: it separates
 bots from humans, not friends from strangers.
 
+#### The house door
+
+Requests that arrive over the LAN portal count as local. nginx decides that from
+the port the request came in on — 8791, published on loopback only and reached
+solely by the `lan-portals` Caddy on `10.0.0.6` — and passes `X-Ingress: lan`.
+The service attributes those to `LAN_SUBMITTER_EMAIL` (default `home@local`), so
+nobody indoors is asked to sign in or to produce a personal link.
+
+Being on the house network *is* the credential, which means guests on the Wi-Fi
+and anything else on the LAN get in too. If that is not what you want, do not
+point `cook.perezdev.com` at the portal from Pi-hole.
+
+Setup, once:
+
+1. Caddy, in `/opt/lan-portals/Caddyfile` on `10.0.0.6`:
+
+   ```caddyfile
+   cook.perezdev.com {
+    tls internal
+    reverse_proxy 127.0.0.1:8791
+   }
+   ```
+
+2. Publish the LAN listener on the site host's compose file, on the
+   `my-cookbook` service: `"ports": ["127.0.0.1:8791:8791"]`.
+
+3. Pi-hole: point `cook.perezdev.com` at `10.0.0.6`. Add it as a dnsmasq
+   `address=/cook.perezdev.com/10.0.0.6` line rather than only an A record, so
+   AAAA lookups are answered locally too — otherwise clients prefer the real
+   Cloudflare IPv6 and land back on the sign-in.
+
 ## Recipe source files
 
 Maintain recipes as Markdown files under `docs/recipes/`. You do not need to
