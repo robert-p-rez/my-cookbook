@@ -492,6 +492,93 @@ def test_deleting_one_submission_unlinks_it_from_its_submitter(tmp_path) -> None
     assert record["submissions"] == [first.json()["id"]]
 
 
+# --- personal links: no Cloudflare round-trip at all ----------------------
+
+
+def test_a_personal_link_identifies_the_caller(tmp_path) -> None:
+    guid = submit(identified_client(tmp_path, "aunt@example.com"), "First").cookies.get(
+        SUBMITTER_COOKIE
+    )
+    assert guid
+
+    who = public_client(tmp_path).get(f"/api/submitter?k={guid}")
+
+    assert who.status_code == 200
+    assert who.json()["email"] == "aunt@example.com"
+    assert who.json()["via"] == "link"
+    # Opening the link plants the cookie, so the parameter is not needed again.
+    assert who.cookies.get(SUBMITTER_COOKIE) == guid
+
+
+def test_a_personal_link_can_submit(tmp_path) -> None:
+    guid = submit(identified_client(tmp_path, "aunt@example.com"), "First").cookies.get(
+        SUBMITTER_COOKIE
+    )
+    assert guid
+
+    response = public_client(tmp_path).post(
+        f"/api/submissions?k={guid}", data={"title": "Via my link"}, files=[photo()]
+    )
+
+    assert response.status_code == 201, response.text
+    listed = admin_client(tmp_path).get("/admin/api/submissions").json()["submissions"]
+    assert {item["submitted_by"] for item in listed} == {"aunt@example.com"}
+
+
+def test_a_personal_link_satisfies_required_identity(tmp_path) -> None:
+    guid = submit(
+        identified_client(tmp_path, "aunt@example.com", require_identity=True), "First"
+    ).cookies.get(SUBMITTER_COOKIE)
+    assert guid
+
+    client = public_client(tmp_path, require_identity=True)
+    assert (
+        client.post(
+            f"/api/submissions?k={guid}", data={"title": "Link in"}, files=[photo()]
+        ).status_code
+        == 201
+    )
+
+    # The link plants a cookie, so this same client is now identified and stays
+    # so. A client that has neither link nor cookie is the one to refuse.
+    stranger = public_client(tmp_path, require_identity=True)
+    assert (
+        stranger.post(
+            "/api/submissions", data={"title": "No link"}, files=[photo()]
+        ).status_code
+        == 403
+    )
+    assert client.get("/api/submitter").json()["via"] == "cookie"
+
+
+def test_a_denied_personal_link_stops_working(tmp_path) -> None:
+    guid = submit(identified_client(tmp_path, "spammer@example.com"), "One").cookies.get(
+        SUBMITTER_COOKIE
+    )
+    assert guid
+    admin_client(tmp_path).post(f"/admin/api/submitters/{guid}/deny")
+
+    response = public_client(tmp_path).post(
+        f"/api/submissions?k={guid}", data={"title": "Again"}, files=[photo()]
+    )
+
+    assert response.status_code == 403
+    assert "no longer permitted" in response.json()["detail"]
+
+
+def test_an_unknown_personal_link_is_treated_as_anonymous(tmp_path) -> None:
+    client = public_client(tmp_path, require_identity=True)
+    unknown = "0" * 32
+
+    assert client.get(f"/api/submitter?k={unknown}").json()["identified"] is False
+    assert (
+        client.post(
+            f"/api/submissions?k={unknown}", data={"title": "Nobody"}, files=[photo()]
+        ).status_code
+        == 403
+    )
+
+
 # --- admin surface: must fail closed -------------------------------------
 
 

@@ -374,18 +374,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def resolve_caller(request: Request) -> dict[str, str]:
         """Who is sending this, and how we know.
 
-        Cloudflare Access is authoritative. The GUID cookie is the same person
-        on a later visit, so their uploads stay attributed — and therefore
-        revocable — without making them prove the address again.
+        Three ways in, most authoritative first: the Cloudflare Access header
+        (a live sign-in), the GUID cookie (this browser seen before), and the
+        ``k`` link parameter (a bookmarked personal link, which involves no
+        Cloudflare round-trip at all).
+
+        Whichever route it took, the answer is a submitter record — so anything
+        sent is attributed, and can be denied afterwards.
         """
         email = request_identity(request)
         if email:
-            return {"email": email.lower(), "via": "cloudflare"}
+            return {"email": email.lower(), "via": "cloudflare", "guid": ""}
         guid = request.cookies.get(SUBMITTER_COOKIE, "").strip()
+        via = "cookie"
+        if not guid:
+            guid = request.query_params.get("k", "").strip().lower()
+            via = "link"
         record = registry.by_guid(guid) if guid else None
         if record:
-            return {"email": record["email"], "via": "cookie"}
-        return {"email": "", "via": "none"}
+            return {"email": record["email"], "via": via, "guid": record["guid"]}
+        return {"email": "", "via": "none", "guid": ""}
 
     def refusal_for(caller: dict[str, str]) -> str:
         """Why this caller may not submit, or "" when they may.
@@ -591,14 +599,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     @app.get("/api/submitter")
-    async def submitter_status(request: Request) -> dict[str, Any]:
+    async def submitter_status(request: Request, response: Response) -> dict[str, Any]:
         """Who the caller is, and whether they may still submit.
 
         Read-only and about the caller alone, so it needs no Origin check. The
-        page uses it to say who it thinks you are, and to explain a refusal
-        before you pick files and press send.
+        page uses it to say who it thinks you are, to explain a refusal before
+        you pick files, and to decide whether to nudge you about your personal
+        link.
         """
         caller = resolve_caller(request)
+        if caller["guid"] and caller["via"] == "link":
+            # Opening a personal link plants the cookie, so the next page needs
+            # no parameter at all.
+            response.set_cookie(
+                SUBMITTER_COOKIE,
+                caller["guid"],
+                max_age=COOKIE_MAX_AGE_SECONDS,
+                httponly=True,
+                secure=True,
+                samesite="lax",
+                path="/",
+            )
         if not caller["email"]:
             return {
                 "identified": False,
