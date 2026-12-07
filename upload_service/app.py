@@ -1,12 +1,41 @@
+"""Recipe-image submission service for the cookbook.
+
+Two surfaces, deliberately separated:
+
+*Public* — anyone with the link can read the submit page and send photos.
+Submitting must never require a login, so nothing here consults an identity
+header:
+
+    GET  /api/health
+    POST /api/submissions
+
+The write is protected against cross-site posts by the ``Origin`` check, and
+against trivial abuse by a per-client rate limit.
+
+*Admin* — reviewing, reading, and deleting submissions stays private:
+
+    GET    /api/admin/session
+    GET    /api/admin/submissions
+    GET    /api/admin/submissions/{id}/images/{filename}
+    DELETE /api/admin/submissions/{id}/images/{filename}
+    DELETE /api/admin/submissions/{id}
+
+These routes **fail closed**: they require the Cloudflare Access identity
+header and reject anything without it. There is deliberately no fallback
+identity, so a request that reaches the service without passing through Access
+is refused rather than trusted.
+"""
+
 from __future__ import annotations
 
 import json
 import os
 import re
 import shutil
+import time
 import uuid
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
@@ -42,15 +71,27 @@ warnings.simplefilter("error", Image.DecompressionBombWarning)
 @dataclass(frozen=True)
 class Settings:
     upload_root: Path
-    allowed_origin: str
+    allowed_origins: tuple[str, ...]
+    submissions_per_window: int = 5
+    rate_limit_window_seconds: int = 600
 
     @classmethod
     def from_environment(cls) -> "Settings":
+        raw_origins = os.environ.get(
+            "ALLOWED_ORIGIN", "https://cook.perezdev.com,https://cookbook.home.arpa"
+        )
+        origins = tuple(
+            origin.strip().rstrip("/")
+            for origin in raw_origins.split(",")
+            if origin.strip()
+        )
         return cls(
             upload_root=Path(os.environ.get("UPLOAD_ROOT", "/data/uploads")).resolve(),
-            allowed_origin=os.environ.get(
-                "ALLOWED_ORIGIN", "https://cook.perezdev.com"
-            ).rstrip("/"),
+            allowed_origins=origins,
+            submissions_per_window=int(os.environ.get("SUBMISSIONS_PER_WINDOW", "5")),
+            rate_limit_window_seconds=int(
+                os.environ.get("RATE_LIMIT_WINDOW_SECONDS", "600")
+            ),
         )
 
 
@@ -60,9 +101,49 @@ class AccessIdentity:
     subject: str
 
 
+@dataclass
+class RateLimiter:
+    """Fixed-window counter, held in memory.
+
+    A public write endpoint that stores files needs a ceiling; this is the
+    cheapest one that needs no extra infrastructure. ``limit <= 0`` disables it.
+    """
+
+    limit: int
+    window_seconds: int
+    _events: dict[str, list[float]] = field(default_factory=dict)
+
+    def allow(self, key: str, now: float | None = None) -> bool:
+        if self.limit <= 0:
+            return True
+        moment = time.monotonic() if now is None else now
+        cutoff = moment - self.window_seconds
+
+        events = [stamp for stamp in self._events.get(key, []) if stamp > cutoff]
+        if len(events) >= self.limit:
+            self._events[key] = events
+            return False
+
+        events.append(moment)
+        self._events[key] = events
+        self._prune(cutoff)
+        return True
+
+    def _prune(self, cutoff: float) -> None:
+        self._events = {
+            key: stamps
+            for key, stamps in self._events.items()
+            if stamps and stamps[-1] > cutoff
+        }
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_environment()
     settings.upload_root.mkdir(parents=True, exist_ok=True)
+    limiter = RateLimiter(
+        limit=settings.submissions_per_window,
+        window_seconds=settings.rate_limit_window_seconds,
+    )
 
     app = FastAPI(
         title="Cookbook upload service",
@@ -79,13 +160,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     def verify_origin(request: Request) -> None:
-        if request.headers.get("origin", "").rstrip("/") != settings.allowed_origin:
+        """Block cross-site writes.
+
+        The submit endpoint is public, so this is what stops another site from
+        posting into the queue through a visitor's browser. A non-browser client
+        can forge the header, which is why the rate limit sits alongside it.
+        """
+        origin = request.headers.get("origin", "").rstrip("/")
+        if origin not in settings.allowed_origins:
             raise HTTPException(status_code=403, detail="Request origin is not allowed")
 
-    def trusted_proxy_identity(request: Request) -> AccessIdentity:
+    def require_admin_identity(request: Request) -> AccessIdentity:
+        """Identity for the private surface. Fails closed.
+
+        Cloudflare Access injects this header for signed-in users. Its absence
+        means the request did not come through Access, so it is refused rather
+        than defaulted to something trusted.
+        """
         email = request.headers.get("cf-access-authenticated-user-email", "").strip()
-        subject = request.headers.get("cf-access-user-id", "").strip()
-        return AccessIdentity(email=email or "cloudflare-access", subject=subject)
+        if not email:
+            raise HTTPException(status_code=403, detail="Administrator access is required")
+        return AccessIdentity(
+            email=email,
+            subject=request.headers.get("cf-access-user-id", "").strip(),
+        )
+
+    def client_key(request: Request) -> str:
+        """Best available client address.
+
+        Requests arrive through cloudflared and then nginx, so the socket peer
+        is a container rather than the submitter. Cloudflare's own header is the
+        only one that carries the real client.
+        """
+        for header in ("cf-connecting-ip", "x-real-ip"):
+            value = request.headers.get(header, "").strip()
+            if value:
+                return value
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+        return request.client.host if request.client else "unknown"
 
     def submission_directory(submission_id: str) -> Path:
         if not SUBMISSION_ID_PATTERN.fullmatch(submission_id):
@@ -107,17 +221,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         temporary_path.replace(target / "manifest.json")
 
-    def public_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+    def admin_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+        """Manifest for the review queue, carrying private image URLs."""
         submission_id = manifest["id"]
         copy = dict(manifest)
         copy["images"] = [
             {
                 **image,
-                "url": f"/api/submissions/{submission_id}/images/{image['filename']}",
+                "url": f"/api/admin/submissions/{submission_id}/images/{image['filename']}",
             }
             for image in manifest.get("images", [])
         ]
         return copy
+
+    def receipt(manifest: dict[str, Any]) -> dict[str, Any]:
+        """What a submitter gets back: their own batch, with no private URLs."""
+        return {
+            "id": manifest["id"],
+            "title": manifest["title"],
+            "uploaded_at": manifest["uploaded_at"],
+            "images": [dict(image) for image in manifest.get("images", [])],
+        }
 
     async def persist_image(
         upload: UploadFile,
@@ -190,21 +314,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/api/admin/session")
-    async def session_status(
-        identity: AccessIdentity = Depends(trusted_proxy_identity),
-    ) -> dict[str, str | bool]:
-        return {"authenticated": True, "email": identity.email}
-
     @app.post("/api/submissions", status_code=201)
     async def create_submission(
         request: Request,
         title: Annotated[str, Form()],
         images: Annotated[list[UploadFile], File()],
         notes: Annotated[str, Form()] = "",
-        _: AccessIdentity = Depends(trusted_proxy_identity),
     ) -> dict[str, Any]:
+        """Public: send recipe photos for review. No sign-in required."""
         verify_origin(request)
+        if not limiter.allow(client_key(request)):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many submissions from this connection. Try again later.",
+            )
+
         title = title.strip()
         notes = notes.strip()
         if not 2 <= len(title) <= 120:
@@ -241,7 +365,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "images": stored_images,
             }
             save_manifest(manifest)
-            return public_manifest(manifest)
+            return receipt(manifest)
         except Exception:
             shutil.rmtree(target, ignore_errors=True)
             raise
@@ -249,9 +373,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for upload in images:
                 await upload.close()
 
-    @app.get("/api/submissions")
+    @app.get("/api/admin/session")
+    async def session_status(
+        identity: AccessIdentity = Depends(require_admin_identity),
+    ) -> dict[str, str | bool]:
+        return {"authenticated": True, "email": identity.email}
+
+    @app.get("/api/admin/submissions")
     async def list_submissions(
-        _: AccessIdentity = Depends(trusted_proxy_identity),
+        _: AccessIdentity = Depends(require_admin_identity),
     ) -> dict[str, list[dict[str, Any]]]:
         submissions: list[dict[str, Any]] = []
         for directory in settings.upload_root.iterdir():
@@ -260,17 +390,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ):
                 continue
             try:
-                submissions.append(public_manifest(load_manifest(directory.name)))
+                submissions.append(admin_manifest(load_manifest(directory.name)))
             except HTTPException:
                 continue
         submissions.sort(key=lambda item: item["uploaded_at"], reverse=True)
         return {"submissions": submissions}
 
-    @app.get("/api/submissions/{submission_id}/images/{filename}")
+    @app.get("/api/admin/submissions/{submission_id}/images/{filename}")
     async def get_image(
         submission_id: str,
         filename: str,
-        _: AccessIdentity = Depends(trusted_proxy_identity),
+        _: AccessIdentity = Depends(require_admin_identity),
     ) -> FileResponse:
         manifest = load_manifest(submission_id)
         image = next(
@@ -283,12 +413,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Image not found")
         return FileResponse(image_path, media_type=image["content_type"])
 
-    @app.delete("/api/submissions/{submission_id}/images/{filename}")
+    @app.delete("/api/admin/submissions/{submission_id}/images/{filename}")
     async def delete_image(
         submission_id: str,
         filename: str,
         request: Request,
-        _: AccessIdentity = Depends(trusted_proxy_identity),
+        _: AccessIdentity = Depends(require_admin_identity),
     ) -> dict[str, Any]:
         verify_origin(request)
         manifest = load_manifest(submission_id)
@@ -302,13 +432,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             item for item in manifest["images"] if item["filename"] != filename
         ]
         save_manifest(manifest)
-        return public_manifest(manifest)
+        return admin_manifest(manifest)
 
-    @app.delete("/api/submissions/{submission_id}", status_code=204)
+    @app.delete("/api/admin/submissions/{submission_id}", status_code=204)
     async def delete_submission(
         submission_id: str,
         request: Request,
-        _: AccessIdentity = Depends(trusted_proxy_identity),
+        _: AccessIdentity = Depends(require_admin_identity),
     ) -> Response:
         verify_origin(request)
         target = submission_directory(submission_id)

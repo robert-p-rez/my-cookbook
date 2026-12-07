@@ -4,11 +4,8 @@
   const root = document.querySelector("[data-upload-app]");
   if (!root) return;
 
-  const authPanel = root.querySelector("[data-auth-panel]");
-  const privatePanel = root.querySelector("[data-private-panel]");
-  const authStatus = root.querySelector("[data-auth-status]");
-  const accessIdentity = root.querySelector("[data-access-identity]");
   const mode = root.dataset.mode;
+  const isAdmin = mode === "admin";
 
   const setStatus = (element, message, kind = "") => {
     if (!element) return;
@@ -27,30 +24,15 @@
 
   const request = async (url, options = {}) => {
     const response = await fetch(url, { credentials: "same-origin", ...options });
-    if (response.status === 401 || response.status === 403) showAccessRequired();
+    if (isAdmin && (response.status === 401 || response.status === 403)) {
+      showAccessRequired(await errorMessage(response));
+    }
     return response;
   };
 
-  const showAccessRequired = (message = "Cloudflare Access authentication is required.") => {
-    authPanel.hidden = false;
-    privatePanel.hidden = true;
-    setStatus(authStatus, message, "error");
-  };
-
-  const showPrivatePanel = (email = "") => {
-    authPanel.hidden = true;
-    privatePanel.hidden = false;
-    if (accessIdentity) {
-      accessIdentity.textContent = email ? `Signed in with Cloudflare Access as ${email}` : "Signed in with Cloudflare Access";
-    }
-    if (mode === "admin") loadQueue();
-  };
-
-  root.querySelectorAll("[data-retry-auth]").forEach((button) => {
-    button.addEventListener("click", () => {
-      window.location.reload();
-    });
-  });
+  /* ---------------------------------------------------------------- *
+   * Submitting is public: no session check, no sign-in, no gating.    *
+   * ---------------------------------------------------------------- */
 
   const uploadForm = root.querySelector("[data-upload-form]");
   if (uploadForm) {
@@ -109,7 +91,7 @@
         selectedFiles.replaceChildren();
         setStatus(
           uploadStatus,
-          `${submission.images.length} image${submission.images.length === 1 ? "" : "s"} sent for review.`,
+          `Thank you — ${submission.images.length} image${submission.images.length === 1 ? "" : "s"} sent for review.`,
           "success",
         );
       } catch {
@@ -119,6 +101,40 @@
       }
     });
   }
+
+  /* ---------------------------------------------------------------- *
+   * Reviewing is private: Cloudflare Access, then the queue.          *
+   * ---------------------------------------------------------------- */
+
+  const authPanel = root.querySelector("[data-auth-panel]");
+  const privatePanel = root.querySelector("[data-private-panel]");
+  const authStatus = root.querySelector("[data-auth-status]");
+  const accessIdentity = root.querySelector("[data-access-identity]");
+  const reviewQueue = root.querySelector("[data-review-queue]");
+  const queueStatus = root.querySelector("[data-queue-status]");
+
+  function showAccessRequired(message = "Cloudflare Access authentication is required.") {
+    if (!authPanel || !privatePanel) return;
+    authPanel.hidden = false;
+    privatePanel.hidden = true;
+    setStatus(authStatus, message, "error");
+  }
+
+  function showPrivatePanel(email = "") {
+    if (!authPanel || !privatePanel) return;
+    authPanel.hidden = true;
+    privatePanel.hidden = false;
+    if (accessIdentity) {
+      accessIdentity.textContent = email ? `Signed in with Cloudflare Access as ${email}` : "Signed in with Cloudflare Access";
+    }
+    loadQueue();
+  }
+
+  root.querySelectorAll("[data-retry-auth]").forEach((button) => {
+    button.addEventListener("click", () => {
+      window.location.reload();
+    });
+  });
 
   const makeElement = (tag, className, text = "") => {
     const element = document.createElement(tag);
@@ -132,10 +148,8 @@
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   };
 
-  const reviewQueue = root.querySelector("[data-review-queue]");
-  const queueStatus = root.querySelector("[data-queue-status]");
-
   const renderQueue = (submissions) => {
+    if (!reviewQueue) return;
     reviewQueue.replaceChildren();
     if (!submissions.length) {
       const empty = makeElement("div", "cb-empty-state");
@@ -160,7 +174,7 @@
       deleteSubmission.addEventListener("click", async () => {
         if (!window.confirm(`Delete “${submission.title}” and all of its images?`)) return;
         deleteSubmission.disabled = true;
-        const response = await request(`/api/submissions/${encodeURIComponent(submission.id)}`, {
+        const response = await request(`/api/admin/submissions/${encodeURIComponent(submission.id)}`, {
           method: "DELETE",
         });
         if (response.ok) loadQueue();
@@ -221,7 +235,7 @@
     if (!reviewQueue) return;
     setStatus(queueStatus, "Loading submissions…");
     try {
-      const response = await request("/api/submissions");
+      const response = await request("/api/admin/submissions");
       if (!response.ok) {
         setStatus(queueStatus, await errorMessage(response), "error");
         return;
@@ -237,20 +251,22 @@
   const refreshButton = root.querySelector("[data-refresh]");
   if (refreshButton) refreshButton.addEventListener("click", loadQueue);
 
-  request("/api/admin/session")
-    .then(async (response) => {
-      if (!response.ok) {
-        showAccessRequired(await errorMessage(response));
-        return null;
-      }
-      return response.json();
-    })
-    .then((session) => {
-      if (!session) return;
-      if (session.authenticated) showPrivatePanel(session.email);
-      else showAccessRequired();
-    })
-    .catch(() => {
-      showAccessRequired("The upload service is unavailable.");
-    });
+  if (isAdmin) {
+    request("/api/admin/session")
+      .then(async (response) => {
+        if (!response.ok) {
+          showAccessRequired(await errorMessage(response));
+          return null;
+        }
+        return response.json();
+      })
+      .then((session) => {
+        if (!session) return;
+        if (session.authenticated) showPrivatePanel(session.email);
+        else showAccessRequired();
+      })
+      .catch(() => {
+        showAccessRequired("The upload service is unavailable.");
+      });
+  }
 })();

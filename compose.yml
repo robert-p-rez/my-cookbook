@@ -39,7 +39,7 @@ services:
       - path: .env
         required: false
     environment:
-      ALLOWED_ORIGIN: "https://cook.perezdev.com"
+      ALLOWED_ORIGIN: "https://cook.perezdev.com,https://cookbook.home.arpa"
       UPLOAD_ROOT: /data/uploads
     expose:
       - "8790"

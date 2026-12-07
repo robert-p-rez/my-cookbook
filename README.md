@@ -116,15 +116,35 @@ recreate it.
 
 ## Recipe image submissions
 
-- Users submit batches at `https://cook.perezdev.com/submit/`.
-- Review and delete submissions at
-  `https://cook.perezdev.com/admin/uploads/`.
-- The submit, review, and upload API routes should be protected by Cloudflare
-  Access in the Cloudflare dashboard/proxy layer. The upload API trusts that
-  anything reaching `/api/*` came through that protected route.
+Submitting is public; reviewing is private. The two surfaces are separate, and
+the split is enforced in the API, not only in the Cloudflare dashboard.
+
+Public — no sign-in, for anyone with the link:
+
+- Submit batches at `https://cook.perezdev.com/submit/`.
+- `GET /api/health`, `POST /api/submissions`.
+- Writes are checked against `Origin` (so another site cannot post through a
+  visitor's browser) and rate limited per client, 5 submissions per 10 minutes
+  by default (`SUBMISSIONS_PER_WINDOW`, `RATE_LIMIT_WINDOW_SECONDS`).
+
+Admin — requires Cloudflare Access, fail-closed:
+
+- Review and delete submissions at `https://cook.perezdev.com/admin/uploads/`.
+- `GET /api/admin/session`, `GET|DELETE /api/admin/submissions/...`.
+- These routes demand the `cf-access-authenticated-user-email` header and
+  reject anything without it. There is no fallback identity, so traffic that
+  somehow bypasses Access is refused rather than trusted.
+- **Cloudflare Access must cover `/admin/*` and `/api/admin/*`.** Do not put
+  `/submit*` or `/api/submissions` behind Access — that would put a login back
+  in front of public submission.
+
+Other details:
+
 - Images and manifests live in private storage and are never served directly by
   Nginx: the named volume `my-cookbook_cookbook-uploads` here, and the bind
   mount `/opt/desktop-services/data/cookbook-uploads` on `10.0.0.6`.
+- `ALLOWED_ORIGIN` accepts a comma-separated list, for the public hostname and
+  any LAN portal (default `https://cook.perezdev.com,https://cookbook.home.arpa`).
 - The upload API accepts validated JPEG, PNG, and WebP files, with a maximum of
   20 images per submission, 15 MB per image, and 90 MB per batch. The batch
   limit stays below Cloudflare's 100 MB request limit on Free and Pro plans.

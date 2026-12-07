@@ -9,29 +9,17 @@ hide:
 <p class="cb-page-intro">
 Have a recipe card, cookbook clipping, or handwritten favorite to add? Upload
 clear photos here and they will be held privately for review before anything is
-published to the cookbook.
+published to the cookbook. No account needed.
 </p>
 
 <div class="cb-upload-app" data-upload-app data-mode="submit">
-  <section class="cb-auth-panel" data-auth-panel hidden>
-    <div>
-      <p class="cb-eyebrow">Private submissions</p>
-      <h2>Cloudflare Access required</h2>
-      <p>This upload area is protected by Cloudflare Access. Open this page through the production domain and sign in with an allowed account.</p>
-    </div>
-    <div class="cb-access-actions">
-      <button class="md-button md-button--primary" type="button" data-retry-auth>Check access again</button>
-      <p class="cb-form-status" data-auth-status role="status"></p>
-    </div>
-  </section>
-
-  <section class="cb-upload-panel" data-private-panel hidden>
+  <section class="cb-upload-panel">
     <div class="cb-panel-heading">
       <div>
         <p class="cb-eyebrow">New submission</p>
         <h2>Upload recipe photos</h2>
       </div>
-      <p class="cb-access-identity" data-access-identity></p>
+      <p class="cb-access-identity">Photos stay private until they are reviewed.</p>
     </div>
     <form data-upload-form>
       <label for="recipe-title">Recipe name</label>
