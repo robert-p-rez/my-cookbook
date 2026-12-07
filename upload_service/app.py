@@ -49,7 +49,7 @@ class Settings:
         return cls(
             upload_root=Path(os.environ.get("UPLOAD_ROOT", "/data/uploads")).resolve(),
             allowed_origin=os.environ.get(
-                "ALLOWED_ORIGIN", "https://gabbys-cookbook.perezdev.com"
+                "ALLOWED_ORIGIN", "https://cook.perezdev.com"
             ).rstrip("/"),
         )
 
