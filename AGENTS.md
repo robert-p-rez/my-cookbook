@@ -1,6 +1,6 @@
 # AGENTS.md
 
-MkDocs cookbook site for `https://cook.perezdev.com`, deployed as a Docker Compose target to a Hetzner VM. The production app joins the external `perezdev_proxy` Docker network and is reached by the existing Cloudflare proxy at `my-cookbook:8789` — it never publishes a host port and does not run its own `cloudflared` container.
+MkDocs cookbook site for `https://cook.perezdev.com`. The production app joins the external `perezdev_proxy` Docker network and is reached by the existing Cloudflare proxy at `my-cookbook:8789` — it never publishes a host port and does not run its own `cloudflared` container.
 
 ## Repo layout
 
@@ -33,7 +33,7 @@ Production stack on the dev box (the `compose.localtest.yml` override is gitigno
 GIT_COMMIT=$(git rev-parse --short HEAD) docker compose -f compose.yml -f compose.localtest.yml up -d --build
 ```
 
-Production build/run (on the VM, or locally with the proxy network in place):
+Production build/run (locally, with the proxy network in place):
 
 ```bash
 docker network create perezdev_proxy   # once, if not already created
@@ -71,4 +71,4 @@ python -m pytest upload_service/tests
 
 - Proxy route: `cook.perezdev.com` → HTTP service `http://my-cookbook:8789` on `perezdev_proxy`.
 - Cloudflare Access self-hosted application: domain `cook.perezdev.com`, protected paths `/submit*`, `/admin/*`, `/api/*`.
-- VM deploy: `rsync -av --delete ./ your-user@your-vm-ip:/opt/my-cookbook/`, then `cd /opt/my-cookbook && docker compose up --build -d`.
+- Deploy: the public stack runs on `10.0.0.6` under `/opt/desktop-services` and pins both app images by digest with `pull_policy: never`, so nothing rebuilds or updates it on its own. Deploying means updating that pin (or pointing the service back at a build context) and recreating the container — editing this checkout changes nothing publicly. Its `ALLOWED_ORIGIN` must stay `https://cook.perezdev.com`, or the public submit form fails with `403 Request origin is not allowed`.
