@@ -1,10 +1,11 @@
-"""Recipe-image submission service for the cookbook.
+"""Recipe submission service for the cookbook.
 
 Two surfaces, deliberately separated:
 
-*Public* — anyone with the link can read the submit page and send photos.
-Submitting must never require a login, so nothing here consults an identity
-header:
+*Public* — anyone with the link can read the submit page and send recipe
+material: photos of a card, a PDF (a print-to-PDF of a recipe page works), or
+just a link. Submitting must never require a login, so nothing here consults an
+identity header:
 
     GET  /api/health
     POST /api/submissions
@@ -19,8 +20,8 @@ path to remember:
 
     GET    /admin/api/session
     GET    /admin/api/submissions
-    GET    /admin/api/submissions/{id}/images/{filename}
-    DELETE /admin/api/submissions/{id}/images/{filename}
+    GET    /admin/api/submissions/{id}/files/{filename}
+    DELETE /admin/api/submissions/{id}/files/{filename}
     DELETE /admin/api/submissions/{id}
 
 They **fail closed**: they require the Cloudflare Access identity header and
@@ -42,6 +43,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlparse
 
 from fastapi import (
     Depends,
@@ -55,17 +57,23 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
+from pypdf import PdfReader
 
 
-MAX_IMAGES = 20
+MAX_FILES = 20
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
+MAX_DOCUMENT_PAGES = 100
 MAX_TOTAL_BYTES = 90 * 1024 * 1024
+MAX_SOURCE_URL_LENGTH = 500
 SUBMISSION_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 ALLOWED_IMAGE_FORMATS = {
     "JPEG": ("jpg", "image/jpeg"),
     "PNG": ("png", "image/png"),
     "WEBP": ("webp", "image/webp"),
 }
+PDF_MAGIC = b"%PDF-"
+DOCUMENT_MEDIA_TYPE = "application/pdf"
 
 Image.MAX_IMAGE_PIXELS = 50_000_000
 warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -138,6 +146,34 @@ class RateLimiter:
             for key, stamps in self._events.items()
             if stamps and stamps[-1] > cutoff
         }
+
+
+def inline_disposition(name: str) -> str:
+    """A Content-Disposition that cannot break out of the header.
+
+    Uploaded names are attacker-controlled, so anything that is not plain
+    filename punctuation is replaced rather than escaped.
+    """
+    cleaned = re.sub(r"[^A-Za-z0-9._ -]", "_", name).strip() or "recipe.pdf"
+    return f'inline; filename="{cleaned}"'
+
+
+def validate_source_url(raw: str) -> str:
+    """Accept only a full http(s) link, or nothing at all."""
+    value = raw.strip()
+    if not value:
+        return ""
+    if len(value) > MAX_SOURCE_URL_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Recipe link must be {MAX_SOURCE_URL_LENGTH} characters or fewer",
+        )
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(
+            status_code=422, detail="Recipe link must be a full http:// or https:// URL"
+        )
+    return value
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -225,15 +261,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         temporary_path.replace(target / "manifest.json")
 
     def admin_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
-        """Manifest for the review queue, carrying private image URLs."""
+        """Manifest for the review queue, carrying private file URLs."""
         submission_id = manifest["id"]
         copy = dict(manifest)
-        copy["images"] = [
+        copy["files"] = [
             {
-                **image,
-                "url": f"/admin/api/submissions/{submission_id}/images/{image['filename']}",
+                **item,
+                "url": f"/admin/api/submissions/{submission_id}/files/{item['filename']}",
             }
-            for image in manifest.get("images", [])
+            for item in manifest.get("files", [])
         ]
         return copy
 
@@ -242,44 +278,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "id": manifest["id"],
             "title": manifest["title"],
+            "source_url": manifest.get("source_url", ""),
             "uploaded_at": manifest["uploaded_at"],
-            "images": [dict(image) for image in manifest.get("images", [])],
+            "files": [dict(item) for item in manifest.get("files", [])],
         }
 
-    async def persist_image(
-        upload: UploadFile,
-        target: Path,
-        position: int,
-        total_bytes: int,
-    ) -> tuple[dict[str, Any], int]:
-        original_name = Path(upload.filename or "image").name[:180]
-        temporary_path = target / f".{position:02d}.upload"
-        image_bytes = 0
+    def probe_kind(path: Path) -> str:
+        """Classify by content, never by the client's Content-Type."""
+        with path.open("rb") as handle:
+            head = handle.read(len(PDF_MAGIC))
+        return "document" if head == PDF_MAGIC else "image"
 
-        with temporary_path.open("wb") as destination:
-            while chunk := await upload.read(1024 * 1024):
-                image_bytes += len(chunk)
-                total_bytes += len(chunk)
-                if image_bytes > MAX_IMAGE_BYTES:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"{original_name} exceeds the 15 MB image limit",
-                    )
-                if total_bytes > MAX_TOTAL_BYTES:
-                    raise HTTPException(
-                        status_code=413,
-                        detail="The upload exceeds the 90 MB batch limit",
-                    )
-                destination.write(chunk)
-
-        if image_bytes == 0:
-            raise HTTPException(status_code=400, detail=f"{original_name} is empty")
-
+    def describe_image(path: Path, original_name: str) -> tuple[str, str, int, int]:
         try:
-            with Image.open(temporary_path) as image:
+            with Image.open(path) as image:
                 image.verify()
                 image_format = image.format
-            with Image.open(temporary_path) as image:
+            with Image.open(path) as image:
                 width, height = image.size
         except (
             UnidentifiedImageError,
@@ -288,25 +303,102 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             Image.DecompressionBombWarning,
         ) as exc:
             raise HTTPException(
-                status_code=400, detail=f"{original_name} is not a valid image"
+                status_code=415,
+                detail=f"{original_name} is not an image or a PDF",
             ) from exc
 
         if image_format not in ALLOWED_IMAGE_FORMATS:
             raise HTTPException(
                 status_code=415,
-                detail=f"{original_name} must be a JPEG, PNG, or WebP image",
+                detail=f"{original_name} must be a JPEG, PNG, or WebP image, or a PDF",
             )
 
         extension, media_type = ALLOWED_IMAGE_FORMATS[image_format]
+        return extension, media_type, width, height
+
+    def describe_document(path: Path, original_name: str) -> int:
+        try:
+            pages = len(PdfReader(str(path)).pages)
+        except Exception as exc:  # pypdf raises a wide range of parse errors
+            raise HTTPException(
+                status_code=415, detail=f"{original_name} is not a readable PDF"
+            ) from exc
+        if pages < 1:
+            raise HTTPException(status_code=415, detail=f"{original_name} has no pages")
+        if pages > MAX_DOCUMENT_PAGES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{original_name} has {pages} pages; the limit is {MAX_DOCUMENT_PAGES}",
+            )
+        return pages
+
+    async def persist_file(
+        upload: UploadFile,
+        target: Path,
+        position: int,
+        total_bytes: int,
+    ) -> tuple[dict[str, Any], int]:
+        """Stream one upload to disk, then describe it as an image or a PDF."""
+        original_name = Path(upload.filename or "file").name[:180]
+        temporary_path = target / f".{position:02d}.upload"
+        size = 0
+
+        with temporary_path.open("wb") as destination:
+            while chunk := await upload.read(1024 * 1024):
+                size += len(chunk)
+                total_bytes += len(chunk)
+                # The looser of the two per-file ceilings while the type is
+                # still unknown; the tighter image ceiling is applied below.
+                if size > MAX_DOCUMENT_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"{original_name} is larger than the 25 MB limit",
+                    )
+                if total_bytes > MAX_TOTAL_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="The upload exceeds the 90 MB batch limit",
+                    )
+                destination.write(chunk)
+
+        if size == 0:
+            raise HTTPException(status_code=400, detail=f"{original_name} is empty")
+
+        if probe_kind(temporary_path) == "document":
+            pages = describe_document(temporary_path, original_name)
+            stored_name = f"{position:02d}-{uuid.uuid4().hex[:12]}.pdf"
+            temporary_path.replace(target / stored_name)
+            return (
+                {
+                    "kind": "document",
+                    "filename": stored_name,
+                    "original_name": original_name,
+                    "content_type": DOCUMENT_MEDIA_TYPE,
+                    "size": size,
+                    "pages": pages,
+                },
+                total_bytes,
+            )
+
+        if size > MAX_IMAGE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{original_name} is larger than the 15 MB image limit",
+            )
+
+        extension, media_type, width, height = describe_image(
+            temporary_path, original_name
+        )
         stored_name = f"{position:02d}-{uuid.uuid4().hex[:12]}.{extension}"
         temporary_path.replace(target / stored_name)
 
         return (
             {
+                "kind": "image",
                 "filename": stored_name,
                 "original_name": original_name,
                 "content_type": media_type,
-                "size": image_bytes,
+                "size": size,
                 "width": width,
                 "height": height,
             },
@@ -321,10 +413,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def create_submission(
         request: Request,
         title: Annotated[str, Form()],
-        images: Annotated[list[UploadFile], File()],
+        files: Annotated[list[UploadFile] | None, File()] = None,
         notes: Annotated[str, Form()] = "",
+        source_url: Annotated[str, Form()] = "",
     ) -> dict[str, Any]:
-        """Public: send recipe photos for review. No sign-in required."""
+        """Public: send recipe material for review. No sign-in required."""
         verify_origin(request)
         if not limiter.allow(client_key(request)):
             raise HTTPException(
@@ -332,6 +425,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Too many submissions from this connection. Try again later.",
             )
 
+        uploads = list(files or [])
         title = title.strip()
         notes = notes.strip()
         if not 2 <= len(title) <= 120:
@@ -342,30 +436,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=422, detail="Notes are limited to 5,000 characters"
             )
-        if not 1 <= len(images) <= MAX_IMAGES:
+        source_url = validate_source_url(source_url)
+        if len(uploads) > MAX_FILES:
             raise HTTPException(
-                status_code=422, detail=f"Select between 1 and {MAX_IMAGES} images"
+                status_code=422, detail=f"Attach no more than {MAX_FILES} files"
+            )
+        if not uploads and not source_url:
+            raise HTTPException(
+                status_code=422,
+                detail="Attach at least one photo or PDF, or paste a recipe link",
             )
 
         submission_id = uuid.uuid4().hex
         target = submission_directory(submission_id)
         target.mkdir(mode=0o700)
-        stored_images: list[dict[str, Any]] = []
+        stored_files: list[dict[str, Any]] = []
         total_bytes = 0
 
         try:
-            for position, upload in enumerate(images, start=1):
-                stored_image, total_bytes = await persist_image(
+            for position, upload in enumerate(uploads, start=1):
+                stored_file, total_bytes = await persist_file(
                     upload, target, position, total_bytes
                 )
-                stored_images.append(stored_image)
+                stored_files.append(stored_file)
 
             manifest = {
                 "id": submission_id,
                 "title": title,
                 "notes": notes,
+                "source_url": source_url,
                 "uploaded_at": datetime.now(timezone.utc).isoformat(),
-                "images": stored_images,
+                "files": stored_files,
             }
             save_manifest(manifest)
             return receipt(manifest)
@@ -373,7 +474,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             shutil.rmtree(target, ignore_errors=True)
             raise
         finally:
-            for upload in images:
+            for upload in uploads:
                 await upload.close()
 
     @app.get("/admin/api/session")
@@ -399,25 +500,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         submissions.sort(key=lambda item: item["uploaded_at"], reverse=True)
         return {"submissions": submissions}
 
-    @app.get("/admin/api/submissions/{submission_id}/images/{filename}")
-    async def get_image(
+    @app.get("/admin/api/submissions/{submission_id}/files/{filename}")
+    async def get_file(
         submission_id: str,
         filename: str,
         _: AccessIdentity = Depends(require_admin_identity),
     ) -> FileResponse:
         manifest = load_manifest(submission_id)
-        image = next(
-            (item for item in manifest["images"] if item["filename"] == filename), None
+        item = next(
+            (
+                entry
+                for entry in manifest.get("files", [])
+                if entry["filename"] == filename
+            ),
+            None,
         )
-        if image is None:
-            raise HTTPException(status_code=404, detail="Image not found")
-        image_path = submission_directory(submission_id) / image["filename"]
-        if not image_path.is_file():
-            raise HTTPException(status_code=404, detail="Image not found")
-        return FileResponse(image_path, media_type=image["content_type"])
+        if item is None:
+            raise HTTPException(status_code=404, detail="File not found")
+        file_path = submission_directory(submission_id) / item["filename"]
+        if not file_path.is_file():
+            raise HTTPException(status_code=404, detail="File not found")
 
-    @app.delete("/admin/api/submissions/{submission_id}/images/{filename}")
-    async def delete_image(
+        if item["kind"] == "document":
+            # Inline so the reviewer can read it without downloading; sandboxed
+            # because a PDF is an active document, and combined with the
+            # nosniff header set by the middleware.
+            return FileResponse(
+                file_path,
+                media_type=DOCUMENT_MEDIA_TYPE,
+                headers={
+                    "Content-Disposition": inline_disposition(item["original_name"]),
+                    "Content-Security-Policy": "sandbox",
+                },
+            )
+        return FileResponse(file_path, media_type=item["content_type"])
+
+    @app.delete("/admin/api/submissions/{submission_id}/files/{filename}")
+    async def delete_file(
         submission_id: str,
         filename: str,
         request: Request,
@@ -425,14 +544,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         verify_origin(request)
         manifest = load_manifest(submission_id)
-        image = next(
-            (item for item in manifest["images"] if item["filename"] == filename), None
+        item = next(
+            (
+                entry
+                for entry in manifest.get("files", [])
+                if entry["filename"] == filename
+            ),
+            None,
         )
-        if image is None:
-            raise HTTPException(status_code=404, detail="Image not found")
-        (submission_directory(submission_id) / image["filename"]).unlink(missing_ok=True)
-        manifest["images"] = [
-            item for item in manifest["images"] if item["filename"] != filename
+        if item is None:
+            raise HTTPException(status_code=404, detail="File not found")
+        (submission_directory(submission_id) / item["filename"]).unlink(
+            missing_ok=True
+        )
+        manifest["files"] = [
+            entry
+            for entry in manifest.get("files", [])
+            if entry["filename"] != filename
         ]
         save_manifest(manifest)
         return admin_manifest(manifest)
