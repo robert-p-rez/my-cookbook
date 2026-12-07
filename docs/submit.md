@@ -21,6 +21,21 @@ lands in a private queue for review before it is published to the cookbook.
       </div>
       <p class="cb-access-identity" data-identity-line>Kept private until it is reviewed.</p>
     </div>
+
+    <aside class="cb-bookmark" data-bookmark hidden>
+      <p class="cb-eyebrow">You're in</p>
+      <p class="cb-bookmark__text">
+        Cloudflare confirmed your email this time, so it won't need to again —
+        this link is yours, and works on its own.
+      </p>
+      <code class="cb-bookmark__link" data-bookmark-link></code>
+      <div class="cb-bookmark__actions">
+        <button class="md-button md-button--primary" type="button" data-copy-link>Copy my link</button>
+        <a class="cb-bookmark__drag" draggable="true" href="#" data-bookmark-drag>Drag me to your bookmarks bar</a>
+      </div>
+      <p class="cb-form-status" data-bookmark-status role="status"></p>
+    </aside>
+
     <form data-upload-form>
       <label for="recipe-title">Recipe name</label>
       <input id="recipe-title" name="title" type="text" minlength="2" maxlength="120" placeholder="Grandma's apple pie" required>

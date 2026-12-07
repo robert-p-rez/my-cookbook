@@ -159,9 +159,53 @@
 
     describeSelection();
 
-    // Say who we think you are, and surface a refusal before you pick files
-    // rather than after you press send.
-    request("/api/submitter")
+    /* Personal links: /s/<guid> reaches this page without going through
+       Cloudflare, and ?k=<guid> does the same on /submit/. Either way the
+       service plants the cookie and knows who you are. */
+
+    const bookmarkPanel = root.querySelector("[data-bookmark]");
+    const bookmarkLink = root.querySelector("[data-bookmark-link]");
+    const bookmarkStatus = root.querySelector("[data-bookmark-status]");
+    const copyButton = root.querySelector("[data-copy-link]");
+    const dragLink = root.querySelector("[data-bookmark-drag]");
+
+    const linkGuid = (() => {
+      const fromPath = window.location.pathname.match(/^\/s\/([a-f0-9]{32})\/?$/i);
+      if (fromPath) return fromPath[1].toLowerCase();
+      const fromQuery = new URLSearchParams(window.location.search).get("k") || "";
+      return fromQuery.trim().toLowerCase();
+    })();
+
+    const showBookmark = (guid) => {
+      if (!bookmarkPanel) return;
+      const url = `${window.location.origin}/s/${guid}`;
+      bookmarkPanel.hidden = false;
+      if (bookmarkLink) bookmarkLink.textContent = url;
+      if (dragLink) dragLink.href = url;
+    };
+
+    if (copyButton) {
+      copyButton.addEventListener("click", async () => {
+        const url = bookmarkLink ? bookmarkLink.textContent : "";
+        try {
+          await navigator.clipboard.writeText(url);
+          setStatus(bookmarkStatus, "Copied — paste it into your bookmarks.", "success");
+        } catch {
+          // No clipboard API (older browser, or not a secure context): select
+          // the text so it can still be copied by hand.
+          const selection = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(bookmarkLink);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          setStatus(bookmarkStatus, "Selected — copy it with Ctrl/Cmd+C.", "success");
+        }
+      });
+    }
+
+    // Say who we think you are, surface a refusal before you pick files, and
+    // point anyone who just signed in at their personal link.
+    request(`/api/submitter${linkGuid ? `?k=${encodeURIComponent(linkGuid)}` : ""}`)
       .then((response) => (response.ok ? response.json() : null))
       .then((who) => {
         if (!who) return;
@@ -172,6 +216,10 @@
         if (who.refusal) {
           if (submitButton) submitButton.disabled = true;
           setStatus(uploadStatus, who.refusal, "error");
+          return;
+        }
+        if (who.identified && who.guid && who.via === "cloudflare") {
+          showBookmark(who.guid);
         }
       })
       .catch(() => {});
