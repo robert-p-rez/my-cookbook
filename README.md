@@ -1,7 +1,7 @@
 # my-cookbook
 
 MkDocs cookbook site for `https://cook.perezdev.com`, with a
-production container image and a Docker Compose deploy target for a Hetzner VM.
+production container image and a Docker Compose deploy target.
 
 ## Local development
 
@@ -15,10 +15,9 @@ Then open `http://localhost:8789`.
 
 ## Production container
 
-This Compose file follows the same deployment pattern as `compose (2).yml`:
-the app does not run its own `cloudflared` container. Instead, it attaches to
-the external Docker network named `perezdev_proxy`, where your existing
-Cloudflare/proxy connector can reach it.
+The app does not run its own `cloudflared` container. Instead, it attaches to
+the external Docker network named `perezdev_proxy`, where the Cloudflare/proxy
+connector reaches it.
 
 No Cloudflare token, Access AUD, or team-domain variables are required in this
 app's `.env` file. Keep that configuration in your existing proxy stack and in
@@ -70,48 +69,44 @@ The production image:
 - fails the build on MkDocs warnings via `--strict`
 - serves the generated static files through unprivileged Nginx
 
-## Deploy to a Hetzner VM
+`ALLOWED_ORIGIN` must match the hostname the site is actually served on. The
+upload API rejects any request whose `Origin` header differs, so a stale value
+here breaks the public submit form with `403 Request origin is not allowed`.
 
-These steps assume an Ubuntu VM with Docker Engine and the Docker Compose plugin installed.
+## Where this actually runs
 
-1. Copy the project to the server:
+Two independent copies exist. They are not linked, and neither deploys the
+other.
 
-```bash
-rsync -av --delete ./ your-user@your-vm-ip:/opt/my-cookbook/
-```
+**Public site — `10.0.0.6` (Windows host, Docker in its Fedora WSL distro).**
+Compose project `desktop-services` on `perezdev_proxy`, running three services:
+`my-cookbook`, `cookbook-upload-api`, and the `cloudflared` connector that
+serves `cook.perezdev.com`. That stack pins both app images **by digest** with
+`pull_policy: never` and sets the Arcane labels
+`com.getarcaneapp.arcane.updater: 'false'` and `update-check: 'false'`, so
+nothing rebuilds or updates it on its own — it keeps serving the image it was
+last given until someone replaces it by hand. The tunnel is token-based with
+its ingress managed in the Cloudflare dashboard, so there is no local ingress
+file to read.
 
-2. SSH into the VM:
-
-```bash
-ssh your-user@your-vm-ip
-```
-
-3. Create the deployment environment file:
-
-```bash
-cp .env.example .env
-nano .env
-```
-
-4. Start or update the site:
-
-```bash
-cd /opt/my-cookbook
-docker compose up --build -d
-```
-
-5. Verify it is running:
+**This checkout — the Bazzite desktop (`10.0.0.44`).** The repository lives on
+the Windows host's `E:` share, mounted here at
+`/var/mnt/windows-media-e/docker/git/my-cookbook`, and runs from this path:
 
 ```bash
-docker compose ps
-docker compose exec my-cookbook wget -qO- http://127.0.0.1:8789/
+GIT_COMMIT=$(git rev-parse --short HEAD) \
+  docker compose -f compose.yml -f compose.localtest.yml up -d --build
 ```
 
-Both cookbook containers join the external `perezdev_proxy` network. The
-existing proxy reaches Nginx using `my-cookbook:8789`, not a hostname that your
-host computer or browser can resolve.
+`compose.localtest.yml` is gitignored and publishes Nginx on `8789` so a
+browser on the LAN can reach it. Production publishes no host port.
 
-## Recommended VM hardening
+Editing a file here does **not** change the public site. Deploying means
+building a new image and updating the `desktop-services` stack on `10.0.0.6` —
+replace the pinned digest, or point that service back at a build context, then
+recreate it.
+
+## Recommended hardening
 
 - Keep inbound port `8789` closed at the firewall; the proxy reaches the
   container over the external Docker network.
@@ -127,8 +122,9 @@ host computer or browser can resolve.
 - The submit, review, and upload API routes should be protected by Cloudflare
   Access in the Cloudflare dashboard/proxy layer. The upload API trusts that
   anything reaching `/api/*` came through that protected route.
-- Images and manifests are stored in the private Docker volume
-  `my-cookbook_cookbook-uploads` and are never served directly by Nginx.
+- Images and manifests live in private storage and are never served directly by
+  Nginx: the named volume `my-cookbook_cookbook-uploads` here, and the bind
+  mount `/opt/desktop-services/data/cookbook-uploads` on `10.0.0.6`.
 - The upload API accepts validated JPEG, PNG, and WebP files, with a maximum of
   20 images per submission, 15 MB per image, and 90 MB per batch. The batch
   limit stays below Cloudflare's 100 MB request limit on Free and Pro plans.
