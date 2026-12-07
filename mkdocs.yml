@@ -9,8 +9,24 @@ theme:
   favicon: assets/brand-mark.svg
   logo: assets/brand-mark.svg
   palette:
-    primary: teal
-    accent: orange
+    - scheme: default
+      primary: teal
+      accent: orange
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark theme
+    - scheme: slate
+      primary: teal
+      accent: orange
+      toggle:
+        icon: material/weather-sunset
+        name: Switch to warm light theme
+    - scheme: warm
+      primary: brown
+      accent: deep-orange
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to original light theme
   features:
     - navigation.indexes       # Allows clicking category folders
     - navigation.tabs
