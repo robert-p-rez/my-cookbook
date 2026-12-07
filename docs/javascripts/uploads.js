@@ -29,7 +29,10 @@
 
   const request = async (url, options = {}) => {
     const response = await fetch(url, { credentials: "same-origin", ...options });
-    if (isAdmin && (response.status === 401 || response.status === 403)) {
+    // 401 means "we do not know who you are" — worth showing the sign-in panel
+    // for. A 403 is a refusal of the request itself (a rejected Origin, a denied
+    // submitter) and belongs inline, next to the thing that failed.
+    if (isAdmin && response.status === 401) {
       showAccessRequired(await errorMessage(response));
     }
     return response;
@@ -155,6 +158,23 @@
     });
 
     describeSelection();
+
+    // Say who we think you are, and surface a refusal before you pick files
+    // rather than after you press send.
+    request("/api/submitter")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((who) => {
+        if (!who) return;
+        const identityLine = root.querySelector("[data-identity-line]");
+        if (who.identified && identityLine) {
+          identityLine.textContent = `Submitting as ${who.email}`;
+        }
+        if (who.refusal) {
+          if (submitButton) submitButton.disabled = true;
+          setStatus(uploadStatus, who.refusal, "error");
+        }
+      })
+      .catch(() => {});
   }
 
   /* ---------------------------------------------------------------- *
@@ -185,6 +205,7 @@
         : "Signed in with Cloudflare Access";
     }
     loadQueue();
+    loadPeople();
   }
 
   root.querySelectorAll("[data-retry-auth]").forEach((button) => {
@@ -192,6 +213,100 @@
       window.location.reload();
     });
   });
+
+  /* Who has submitted, and the ability to turn them away afterwards. */
+
+  const peopleList = root.querySelector("[data-people-list]");
+  const peopleStatus = root.querySelector("[data-people-status]");
+
+  const renderPeople = (submitters) => {
+    if (!peopleList) return;
+    peopleList.replaceChildren();
+    if (!submitters.length) {
+      peopleList.append(makeElement("p", "cb-people__empty", "Nobody has submitted yet."));
+      return;
+    }
+
+    submitters.forEach((person) => {
+      const denied = person.status === "denied";
+      const row = makeElement("div", `cb-person${denied ? " cb-person--denied" : ""}`);
+      const details = document.createElement("div");
+      const count = (person.submissions || []).length;
+      details.append(
+        makeElement("strong", "", person.email),
+        makeElement(
+          "span",
+          "cb-person__meta",
+          `${count} submission${count === 1 ? "" : "s"} · last active ${new Date(
+            person.last_seen,
+          ).toLocaleDateString()}${denied ? " · denied" : ""}`,
+        ),
+        makeElement("span", "cb-person__guid", person.guid),
+      );
+
+      const action = makeElement(
+        "button",
+        denied ? "cb-link-button" : "cb-danger-button",
+        denied ? "Allow again" : "Deny & delete",
+      );
+      action.type = "button";
+      action.addEventListener("click", async () => {
+        const verb = denied ? "allow" : "deny";
+        if (
+          verb === "deny" &&
+          !window.confirm(
+            `Deny ${person.email} and delete all ${count} of their submission${
+              count === 1 ? "" : "s"
+            }?`,
+          )
+        ) {
+          return;
+        }
+        action.disabled = true;
+        const response = await request(
+          `/admin/api/submitters/${encodeURIComponent(person.guid)}/${verb}`,
+          { method: "POST" },
+        );
+        if (!response.ok) {
+          setStatus(peopleStatus, await errorMessage(response), "error");
+          action.disabled = false;
+          return;
+        }
+        const body = await response.json();
+        if (verb === "deny") {
+          setStatus(
+            peopleStatus,
+            `Denied ${person.email}; deleted ${body.deleted.length} submission${
+              body.deleted.length === 1 ? "" : "s"
+            }.`,
+            "success",
+          );
+        }
+        loadQueue();
+        loadPeople();
+      });
+
+      row.append(details, action);
+      peopleList.append(row);
+    });
+  };
+
+  async function loadPeople() {
+    if (!peopleList) return;
+    try {
+      const response = await request("/admin/api/submitters");
+      if (!response.ok) {
+        setStatus(peopleStatus, await errorMessage(response), "error");
+        return;
+      }
+      const body = await response.json();
+      const total = body.submitters.length;
+      setStatus(peopleStatus, `${total} ${total === 1 ? "person" : "people"}`);
+      renderPeople(body.submitters);
+    } catch {
+      setStatus(peopleStatus, "The submitter list is unavailable.", "error");
+    }
+  }
 
   const renderQueuedFile = (item) => {
     const figure = document.createElement("figure");

@@ -37,6 +37,19 @@ the recipe has been published.
       </div>
     </div>
     <p class="cb-form-status" data-queue-status role="status"></p>
+
+    <section class="cb-people">
+      <header class="cb-people__heading">
+        <h3>People</h3>
+        <p class="cb-form-status" data-people-status role="status"></p>
+      </header>
+      <p class="cb-people__hint">
+        Everyone who has confirmed an address with Cloudflare Access. Denying
+        someone deletes everything they sent and blocks them from sending more.
+      </p>
+      <div class="cb-people-list" data-people-list></div>
+    </section>
+
     <div class="cb-review-queue" data-review-queue></div>
   </section>
 </div>

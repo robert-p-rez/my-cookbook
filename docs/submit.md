@@ -19,7 +19,7 @@ lands in a private queue for review before it is published to the cookbook.
         <p class="cb-eyebrow">New submission</p>
         <h2>Send a recipe</h2>
       </div>
-      <p class="cb-access-identity">Kept private until it is reviewed.</p>
+      <p class="cb-access-identity" data-identity-line>Kept private until it is reviewed.</p>
     </div>
     <form data-upload-form>
       <label for="recipe-title">Recipe name</label>

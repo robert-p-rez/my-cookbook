@@ -1111,6 +1111,84 @@
   }
 }
 
+/* --- who has submitted, and denying them --- */
+
+.cb-people {
+  border-top: 1px solid var(--cb-line);
+  margin-top: 1.4rem;
+  padding-top: 1.2rem;
+}
+
+.cb-people__heading {
+  align-items: baseline;
+  display: flex;
+  gap: 0.8rem;
+  justify-content: space-between;
+}
+
+.cb-people__heading h3 {
+  font-size: 0.95rem;
+  margin: 0;
+}
+
+.cb-people__hint {
+  color: var(--cb-card-meta);
+  font-size: 0.62rem;
+  margin: 0.3rem 0 0.9rem;
+}
+
+.cb-people-list {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.cb-people__empty {
+  color: var(--cb-card-meta);
+  font-size: 0.68rem;
+  margin: 0;
+}
+
+.cb-person {
+  align-items: center;
+  background: var(--cb-cream);
+  border: 1px solid var(--cb-card-line);
+  border-radius: 0.5rem;
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+  padding: 0.6rem 0.8rem;
+}
+
+.cb-person--denied {
+  background: var(--cb-error-bg);
+  border-color: color-mix(in srgb, var(--cb-error) 30%, transparent);
+}
+
+.cb-person strong {
+  display: block;
+  font-size: 0.75rem;
+}
+
+.cb-person__meta {
+  color: var(--cb-card-meta);
+  display: block;
+  font-size: 0.62rem;
+  margin-top: 0.15rem;
+}
+
+.cb-person__guid {
+  color: var(--cb-card-meta);
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.55rem;
+  margin-top: 0.15rem;
+  opacity: 0.75;
+}
+
+.cb-person button {
+  flex: none;
+}
+
 /* --- submission file list: photos and PDFs alike --- */
 
 .cb-selected-files {
