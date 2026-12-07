@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from pypdf import PdfWriter
 
-from upload_service.app import Settings, create_app
+from upload_service.app import SUBMITTER_COOKIE, Settings, create_app
 
 
 ORIGIN = "https://cook.perezdev.com"
@@ -330,6 +330,166 @@ def test_the_queue_records_who_submitted(tmp_path) -> None:
         admin_client(tmp_path).get("/admin/api/submissions").json()["submissions"][0]
     )
     assert listed["submitted_by"] == "aunt@example.com"
+    assert listed["submitter_guid"]
+
+
+def test_require_identity_turns_away_anonymous_callers(tmp_path) -> None:
+    client = public_client(tmp_path, require_identity=True)
+
+    response = submit(client, "Anonymous")
+
+    assert response.status_code == 403
+    assert "confirm your email" in response.json()["detail"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_require_identity_still_admits_a_validated_caller(tmp_path) -> None:
+    client = identified_client(tmp_path, "uncle@example.com", require_identity=True)
+
+    assert submit(client, "Uncle's ribs").status_code == 201
+
+
+def test_a_new_identity_does_not_need_pre_approval(tmp_path) -> None:
+    """The model is 'validate then attribute', not 'apply and wait'."""
+    client = identified_client(tmp_path, "someone-new@example.com", require_identity=True)
+
+    assert submit(client, "First ever").status_code == 201
+
+
+# --- the GUID token -------------------------------------------------------
+
+
+def test_a_submission_mints_a_guid_and_hands_it_back(tmp_path) -> None:
+    created = submit(identified_client(tmp_path, "aunt@example.com"), "Minted")
+
+    guid = created.cookies.get(SUBMITTER_COOKIE)
+    assert guid and len(guid) == 32
+
+    submitters = (
+        admin_client(tmp_path).get("/admin/api/submitters").json()["submitters"]
+    )
+    assert [item["email"] for item in submitters] == ["aunt@example.com"]
+    assert submitters[0]["guid"] == guid
+    assert submitters[0]["submissions"] == [created.json()["id"]]
+    assert submitters[0]["status"] == "active"
+
+
+def test_the_same_address_keeps_one_guid(tmp_path) -> None:
+    client = identified_client(tmp_path, "aunt@example.com")
+
+    first = submit(client, "One").cookies.get(SUBMITTER_COOKIE)
+    second = submit(client, "Two").cookies.get(SUBMITTER_COOKIE)
+
+    assert first == second
+
+
+def test_the_guid_keeps_someone_identified_without_the_header(tmp_path) -> None:
+    """The cookie is the token: a later visit with no Cloudflare identity at all
+    still gets attributed."""
+    guid = submit(identified_client(tmp_path, "aunt@example.com"), "First").cookies.get(
+        SUBMITTER_COOKIE
+    )
+    assert guid
+
+    later = public_client(tmp_path)
+    later.cookies.set(SUBMITTER_COOKIE, guid)
+    assert later.post("/api/submissions", data={"title": "Second"}, files=[photo()]).status_code == 201
+
+    listed = admin_client(tmp_path).get("/admin/api/submissions").json()["submissions"]
+    assert {item["submitted_by"] for item in listed} == {"aunt@example.com"}
+
+
+def test_submitter_status_reports_who_you_are(tmp_path) -> None:
+    anonymous = public_client(tmp_path).get("/api/submitter").json()
+    assert anonymous["identified"] is False
+    assert anonymous["status"] == "anonymous"
+
+    known = identified_client(tmp_path, "Aunt@Example.com").get("/api/submitter").json()
+    assert known["identified"] is True
+    assert known["email"] == "aunt@example.com"
+    assert known["status"] == "new"
+    assert known["via"] == "cloudflare"
+
+
+# --- denying after the fact -----------------------------------------------
+
+
+def test_submitter_routes_are_admin_only(tmp_path) -> None:
+    client = public_client(tmp_path)
+
+    assert client.get("/admin/api/submitters").status_code == 401
+    assert client.post("/admin/api/submitters/" + "0" * 32 + "/deny").status_code == 401
+    assert client.post("/admin/api/submitters/" + "0" * 32 + "/allow").status_code == 401
+
+
+def test_denying_someone_deletes_everything_they_sent(tmp_path) -> None:
+    family = identified_client(tmp_path, "spammer@example.com")
+    submit(family, "One")
+    guid = submit(family, "Two").cookies.get(SUBMITTER_COOKIE)
+    assert len(list(tmp_path.glob("*/manifest.json"))) == 2
+
+    reviewer = admin_client(tmp_path)
+    body = reviewer.post(f"/admin/api/submitters/{guid}/deny").json()
+
+    assert len(body["deleted"]) == 2
+    assert body["submitter"]["status"] == "denied"
+    assert list(tmp_path.glob("*/manifest.json")) == []
+    assert reviewer.get("/admin/api/submissions").json()["submissions"] == []
+
+
+def test_a_denied_address_cannot_submit_again(tmp_path) -> None:
+    family = identified_client(tmp_path, "spammer@example.com")
+    guid = submit(family, "One").cookies.get(SUBMITTER_COOKIE)
+    assert guid
+    admin_client(tmp_path).post(f"/admin/api/submitters/{guid}/deny")
+
+    # Coming back through Cloudflare with the same address is refused...
+    refused = submit(family, "Again")
+    assert refused.status_code == 403
+    assert "no longer permitted" in refused.json()["detail"]
+
+    # ...and so is coming back on the old cookie alone.
+    later = public_client(tmp_path)
+    later.cookies.set(SUBMITTER_COOKIE, guid)
+    assert (
+        later.post(
+            "/api/submissions", data={"title": "Again"}, files=[photo()]
+        ).status_code
+        == 403
+    )
+
+
+def test_allowing_someone_again_lifts_the_block(tmp_path) -> None:
+    family = identified_client(tmp_path, "sorry@example.com")
+    guid = submit(family, "One").cookies.get(SUBMITTER_COOKIE)
+
+    reviewer = admin_client(tmp_path)
+    reviewer.post(f"/admin/api/submitters/{guid}/deny")
+    assert submit(family, "Blocked").status_code == 403
+
+    reviewer.post(f"/admin/api/submitters/{guid}/allow")
+    assert submit(family, "Welcome back").status_code == 201
+
+
+def test_denying_an_unknown_submitter_is_404(tmp_path) -> None:
+    client = admin_client(tmp_path)
+
+    assert client.post("/admin/api/submitters/" + "0" * 32 + "/deny").status_code == 404
+    assert client.post("/admin/api/submitters/" + "0" * 32 + "/allow").status_code == 404
+
+
+def test_deleting_one_submission_unlinks_it_from_its_submitter(tmp_path) -> None:
+    family = identified_client(tmp_path, "aunt@example.com")
+    first = submit(family, "Keep")
+    second = submit(family, "Drop")
+    guid = second.cookies.get(SUBMITTER_COOKIE)
+
+    reviewer = admin_client(tmp_path)
+    assert reviewer.delete(f"/admin/api/submissions/{second.json()['id']}").status_code == 204
+
+    record = reviewer.get("/admin/api/submitters").json()["submitters"][0]
+    assert record["guid"] == guid
+    assert record["submissions"] == [first.json()["id"]]
 
 
 # --- admin surface: must fail closed -------------------------------------
@@ -340,15 +500,15 @@ def test_admin_routes_reject_anonymous_callers(tmp_path) -> None:
     submission = submit(client).json()
     stored = submission["files"][0]
 
-    assert client.get("/admin/api/session").status_code == 403
-    assert client.get("/admin/api/submissions").status_code == 403
+    assert client.get("/admin/api/session").status_code == 401
+    assert client.get("/admin/api/submissions").status_code == 401
     assert (
         client.get(
             f"/admin/api/submissions/{submission['id']}/files/{stored['filename']}"
         ).status_code
-        == 403
+        == 401
     )
-    assert client.delete(f"/admin/api/submissions/{submission['id']}").status_code == 403
+    assert client.delete(f"/admin/api/submissions/{submission['id']}").status_code == 401
 
 
 def test_admin_routes_accept_the_access_identity(tmp_path) -> None:

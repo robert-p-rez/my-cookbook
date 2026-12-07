@@ -26,6 +26,14 @@ path to remember:
     GET    /admin/api/submissions/{id}/files/{filename}
     DELETE /admin/api/submissions/{id}/files/{filename}
     DELETE /admin/api/submissions/{id}
+    GET    /admin/api/submitters
+    POST   /admin/api/submitters/{guid}/deny
+    POST   /admin/api/submitters/{guid}/allow
+
+Everyone who submits is recorded as a submitter with a GUID, and can be denied
+after the fact — denying also deletes everything they sent. That is the model:
+validate at the edge with Cloudflare Access, attribute on the way in, revoke
+later if it turns out to be needed.
 
 They **fail closed**: they require the Cloudflare Access identity header and
 reject anything without it. There is deliberately no fallback identity, so a
@@ -39,6 +47,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 import warnings
@@ -69,6 +78,9 @@ MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
 MAX_DOCUMENT_PAGES = 100
 MAX_TOTAL_BYTES = 90 * 1024 * 1024
 MAX_SOURCE_URL_LENGTH = 500
+SUBMITTER_COOKIE = "cookbook_submitter"
+COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365
+REGISTRY_FILENAME = "submitters.json"
 SUBMISSION_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 ALLOWED_IMAGE_FORMATS = {
     "JPEG": ("jpg", "image/jpeg"),
@@ -89,6 +101,7 @@ class Settings:
     submissions_per_window: int = 5
     rate_limit_window_seconds: int = 600
     submitter_allowlist: tuple[str, ...] = ()
+    require_identity: bool = False
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -112,6 +125,8 @@ class Settings:
                 os.environ.get("RATE_LIMIT_WINDOW_SECONDS", "600")
             ),
             submitter_allowlist=allowlist,
+            require_identity=os.environ.get("SUBMIT_REQUIRES_IDENTITY", "").strip().lower()
+            in {"1", "true", "yes", "on"},
         )
 
 
@@ -157,6 +172,120 @@ class RateLimiter:
         }
 
 
+class SubmitterRegistry:
+    """Who has proved an address, and who has since been turned away.
+
+    A single JSON file rewritten under a lock: the population is one family, so
+    this beats standing up a database. Keyed by lower-cased email, because that
+    is the identifier Cloudflare Access vouches for.
+
+    Each record carries a GUID minted on first sight. The GUID is handed back to
+    the browser as a cookie, so a returning visitor stays attributed — and
+    therefore revocable — without proving their address again.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._lock = threading.Lock()
+
+    def _load(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {"submitters": {}}
+        data.setdefault("submitters", {})
+        return data
+
+    def _save(self, data: dict[str, Any]) -> None:
+        temporary = self._path.with_suffix(".json.tmp")
+        temporary.write_text(
+            json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        temporary.replace(self._path)
+
+    def get(self, email: str) -> dict[str, Any] | None:
+        return self._load()["submitters"].get(email.strip().lower())
+
+    def by_guid(self, guid: str) -> dict[str, Any] | None:
+        if not guid:
+            return None
+        for record in self._load()["submitters"].values():
+            if record.get("guid") == guid:
+                return record
+        return None
+
+    def all(self) -> list[dict[str, Any]]:
+        records = list(self._load()["submitters"].values())
+        records.sort(key=lambda item: item.get("last_seen", ""), reverse=True)
+        return records
+
+    def touch(self, email: str) -> dict[str, Any]:
+        """The record for this address, minted on first sight."""
+        key = email.strip().lower()
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            data = self._load()
+            record = data["submitters"].get(key)
+            if record is None:
+                record = {
+                    "guid": uuid.uuid4().hex,
+                    "email": key,
+                    "first_seen": now,
+                    "last_seen": now,
+                    "status": "active",
+                    "denied_at": None,
+                    "submissions": [],
+                }
+                data["submitters"][key] = record
+            else:
+                record["last_seen"] = now
+            self._save(data)
+            return dict(record)
+
+    def attach(self, email: str, submission_id: str) -> None:
+        key = email.strip().lower()
+        with self._lock:
+            data = self._load()
+            record = data["submitters"].get(key)
+            if record is None:
+                return
+            if submission_id not in record["submissions"]:
+                record["submissions"].append(submission_id)
+            self._save(data)
+
+    def detach(self, submission_id: str) -> None:
+        with self._lock:
+            data = self._load()
+            for record in data["submitters"].values():
+                if submission_id in record.get("submissions", []):
+                    record["submissions"].remove(submission_id)
+            self._save(data)
+
+    def set_status(
+        self, guid: str, status: str, cleared: list[str] | None = None
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            data = self._load()
+            for record in data["submitters"].values():
+                if record.get("guid") != guid:
+                    continue
+                record["status"] = status
+                record["denied_at"] = (
+                    datetime.now(timezone.utc).isoformat()
+                    if status == "denied"
+                    else None
+                )
+                if cleared:
+                    record["submissions"] = [
+                        item
+                        for item in record.get("submissions", [])
+                        if item not in cleared
+                    ]
+                self._save(data)
+                return dict(record)
+        return None
+
+
 def inline_disposition(name: str) -> str:
     """A Content-Disposition that cannot break out of the header.
 
@@ -192,6 +321,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit=settings.submissions_per_window,
         window_seconds=settings.rate_limit_window_seconds,
     )
+    registry = SubmitterRegistry(settings.upload_root / REGISTRY_FILENAME)
 
     app = FastAPI(
         title="Cookbook upload service",
@@ -232,25 +362,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """
         email = request_identity(request)
         if not email:
-            raise HTTPException(status_code=403, detail="Administrator access is required")
+            # 401, not 403: the caller is unauthenticated rather than forbidden,
+            # and the review page needs to tell those apart to avoid reporting a
+            # rejected origin as a missing sign-in.
+            raise HTTPException(status_code=401, detail="Administrator access is required")
         return AccessIdentity(
             email=email,
             subject=request.headers.get("cf-access-user-id", "").strip(),
         )
 
-    def allows_submitter(email: str) -> bool:
-        """Whether this caller may submit at all.
+    def resolve_caller(request: Request) -> dict[str, str]:
+        """Who is sending this, and how we know.
 
-        An empty allow-list (the default) means anyone with the link can
-        submit, which is how this started. A configured list flips the write
-        route to invited-people-only, and **fails closed**: a request that
-        arrived without a Cloudflare Access identity is refused rather than
-        assumed to be fine. That is deliberate — it is the only check that
-        covers the LAN portal, which never passes through Cloudflare.
+        Cloudflare Access is authoritative. The GUID cookie is the same person
+        on a later visit, so their uploads stay attributed — and therefore
+        revocable — without making them prove the address again.
         """
-        if not settings.submitter_allowlist:
-            return True
-        return bool(email) and email.lower() in settings.submitter_allowlist
+        email = request_identity(request)
+        if email:
+            return {"email": email.lower(), "via": "cloudflare"}
+        guid = request.cookies.get(SUBMITTER_COOKIE, "").strip()
+        record = registry.by_guid(guid) if guid else None
+        if record:
+            return {"email": record["email"], "via": "cookie"}
+        return {"email": "", "via": "none"}
+
+    def refusal_for(caller: dict[str, str]) -> str:
+        """Why this caller may not submit, or "" when they may.
+
+        Denial always wins, so blocking someone works whichever way they
+        come back. ``SUBMITTER_ALLOWLIST`` is the invite-only mode;
+        ``SUBMIT_REQUIRES_IDENTITY`` is the open-but-validated mode.
+        """
+        email = caller["email"]
+        if email:
+            record = registry.get(email)
+            if record and record.get("status") == "denied":
+                return "This address is no longer permitted to submit"
+        if settings.submitter_allowlist and email not in settings.submitter_allowlist:
+            return "Submissions are limited to invited people"
+        if settings.require_identity and not email:
+            return "Please open this page through cook.perezdev.com to confirm your email"
+        return ""
 
     def client_key(request: Request) -> str:
         """Best available client address.
@@ -437,9 +590,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/api/submitter")
+    async def submitter_status(request: Request) -> dict[str, Any]:
+        """Who the caller is, and whether they may still submit.
+
+        Read-only and about the caller alone, so it needs no Origin check. The
+        page uses it to say who it thinks you are, and to explain a refusal
+        before you pick files and press send.
+        """
+        caller = resolve_caller(request)
+        if not caller["email"]:
+            return {
+                "identified": False,
+                "email": "",
+                "guid": "",
+                "status": "anonymous",
+                "via": "none",
+                "refusal": refusal_for(caller),
+            }
+        record = registry.get(caller["email"])
+        return {
+            "identified": True,
+            "email": caller["email"],
+            "guid": record["guid"] if record else "",
+            "status": record["status"] if record else "new",
+            "via": caller["via"],
+            "refusal": refusal_for(caller),
+        }
+
     @app.post("/api/submissions", status_code=201)
     async def create_submission(
         request: Request,
+        response: Response,
         title: Annotated[str, Form()],
         files: Annotated[list[UploadFile] | None, File()] = None,
         notes: Annotated[str, Form()] = "",
@@ -447,16 +629,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         """Send recipe material for review.
 
-        Open to anyone with the link unless ``SUBMITTER_ALLOWLIST`` is set, in
-        which case the caller must have arrived through Cloudflare Access as one
-        of the invited addresses.
+        Open to anyone with the link unless ``SUBMITTER_ALLOWLIST`` or
+        ``SUBMIT_REQUIRES_IDENTITY`` is configured, in which case the caller
+        must have validated with Cloudflare Access first. Either way the
+        submission is attributed to a submitter, who can be denied later.
         """
         verify_origin(request)
-        submitter = request_identity(request)
-        if not allows_submitter(submitter):
-            raise HTTPException(
-                status_code=403, detail="Submissions are limited to invited people"
-            )
+        caller = resolve_caller(request)
+        refusal = refusal_for(caller)
+        if refusal:
+            raise HTTPException(status_code=403, detail=refusal)
         if not limiter.allow(client_key(request)):
             raise HTTPException(
                 status_code=429,
@@ -485,6 +667,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Attach at least one photo or PDF, or paste a recipe link",
             )
 
+        # Minted once the submission is otherwise valid, so a rejected upload
+        # never creates an identity.
+        submitter_record = registry.touch(caller["email"]) if caller["email"] else None
+
         submission_id = uuid.uuid4().hex
         target = submission_directory(submission_id)
         target.mkdir(mode=0o700)
@@ -503,11 +689,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "title": title,
                 "notes": notes,
                 "source_url": source_url,
-                "submitted_by": submitter,
+                "submitted_by": caller["email"],
+                "submitter_guid": submitter_record["guid"] if submitter_record else "",
                 "uploaded_at": datetime.now(timezone.utc).isoformat(),
                 "files": stored_files,
             }
             save_manifest(manifest)
+            if submitter_record:
+                registry.attach(caller["email"], submission_id)
+                # The GUID comes back automatically on later visits, so someone
+                # who validated once stays attributed (and revocable) without
+                # being asked again.
+                response.set_cookie(
+                    SUBMITTER_COOKIE,
+                    submitter_record["guid"],
+                    max_age=COOKIE_MAX_AGE_SECONDS,
+                    httponly=True,
+                    secure=True,
+                    samesite="lax",
+                    path="/",
+                )
             return receipt(manifest)
         except Exception:
             shutil.rmtree(target, ignore_errors=True)
@@ -538,6 +739,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 continue
         submissions.sort(key=lambda item: item["uploaded_at"], reverse=True)
         return {"submissions": submissions}
+
+    @app.get("/admin/api/submitters")
+    async def list_submitters(
+        _: AccessIdentity = Depends(require_admin_identity),
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Everyone who has validated, with what they have sent."""
+        return {"submitters": registry.all()}
+
+    @app.post("/admin/api/submitters/{guid}/deny")
+    async def deny_submitter(
+        guid: str,
+        request: Request,
+        _: AccessIdentity = Depends(require_admin_identity),
+    ) -> dict[str, Any]:
+        """Turn someone away and delete everything they sent.
+
+        Deliberately one action rather than two: the point of denying is that
+        their material should not survive it.
+        """
+        verify_origin(request)
+        record = registry.by_guid(guid)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Submitter not found")
+
+        removed = [
+            submission_id
+            for submission_id in record.get("submissions", [])
+            if (settings.upload_root / submission_id / "manifest.json").is_file()
+        ]
+        for submission_id in removed:
+            shutil.rmtree(settings.upload_root / submission_id, ignore_errors=True)
+
+        updated = registry.set_status(guid, "denied", cleared=removed)
+        return {"submitter": updated, "deleted": removed}
+
+    @app.post("/admin/api/submitters/{guid}/allow")
+    async def allow_submitter(
+        guid: str,
+        request: Request,
+        _: AccessIdentity = Depends(require_admin_identity),
+    ) -> dict[str, Any]:
+        """Undo a denial. Deleted submissions are not restored."""
+        verify_origin(request)
+        if registry.by_guid(guid) is None:
+            raise HTTPException(status_code=404, detail="Submitter not found")
+        return {"submitter": registry.set_status(guid, "active")}
 
     @app.get("/admin/api/submissions/{submission_id}/files/{filename}")
     async def get_file(
@@ -615,6 +862,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not (target / "manifest.json").is_file():
             raise HTTPException(status_code=404, detail="Submission not found")
         shutil.rmtree(target)
+        registry.detach(submission_id)
         return Response(status_code=204)
 
     return app
