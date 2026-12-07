@@ -9,6 +9,11 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY . .
 
+# hooks/build_stamp.py puts this revision in the footer; override it per
+# deploy, e.g. GIT_COMMIT=$(git rev-parse --short HEAD) docker compose ...
+ARG GIT_COMMIT=unknown
+ENV GIT_COMMIT=${GIT_COMMIT}
+
 RUN mkdocs build --clean --strict
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine

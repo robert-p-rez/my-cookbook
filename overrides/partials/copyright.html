@@ -1,0 +1,23 @@
+{#-
+  Copy of material/partials/copyright.html, extended with the revision this
+  build came from. config.extra.git_commit is injected by hooks/build_stamp.py
+  from the GIT_COMMIT build arg, and is simply absent when unset.
+-#}
+<div class="md-copyright">
+  {% if config.copyright %}
+    <div class="md-copyright__highlight">
+      {{ config.copyright }}
+    </div>
+  {% endif %}
+  {% if config.extra.git_commit %}
+    <div class="md-copyright__build">
+      Build <code>{{ config.extra.git_commit }}</code>
+    </div>
+  {% endif %}
+  {% if not config.extra.generator == false %}
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  {% endif %}
+</div>

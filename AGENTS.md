@@ -15,6 +15,8 @@ MkDocs cookbook site for `https://cook.perezdev.com`, deployed as a Docker Compo
 - `compose.yml` — production Compose (external network, no host ports)
 - `compose.dev.yml` — local live-reload dev server on port 8789
 - `site/` — build output; **gitignored, regenerated on every build — never edit it**
+- `hooks/build_stamp.py` — MkDocs hook; stamps the footer with the current year and the deploying commit
+- `overrides/partials/copyright.html` — footer template override that renders the copyright and build hash
 
 ## Commands
 
@@ -23,6 +25,12 @@ Local development:
 ```bash
 docker compose -f compose.dev.yml up --build
 # open http://localhost:8789
+```
+
+Production stack on the dev box (the `compose.localtest.yml` override is gitignored and publishes nginx on 8789). Pass the revision so the footer reports it — without `GIT_COMMIT` the footer shows no build hash:
+
+```bash
+GIT_COMMIT=$(git rev-parse --short HEAD) docker compose -f compose.yml -f compose.localtest.yml up -d --build
 ```
 
 Production build/run (on the VM, or locally with the proxy network in place):

@@ -1,6 +1,9 @@
 services:
   my-cookbook:
-    build: .
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
     image: my-cookbook:latest
     pull_policy: build
     container_name: my-cookbook

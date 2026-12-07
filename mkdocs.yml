@@ -6,6 +6,7 @@ copyright: Copyright &copy; 2026 Gabby's Cookbook
 
 theme:
   name: material
+  custom_dir: overrides
   favicon: assets/brand-mark.svg
   logo: assets/brand-mark.svg
   palette:
@@ -34,6 +35,10 @@ theme:
     - navigation.top
     - search.suggest           # Search auto-complete
     - search.highlight         # Highlights search terms
+
+# Stamps the footer with the current year and the deploying commit.
+hooks:
+  - hooks/build_stamp.py
 
 # Plugins allow the specific "Search" and "Print All" logic
 plugins:
