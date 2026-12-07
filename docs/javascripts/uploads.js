@@ -1,6 +1,11 @@
 (() => {
   "use strict";
 
+  const MAX_FILES = 20;
+  const IMAGE_LIMIT = 15 * 1024 * 1024;
+  const DOCUMENT_LIMIT = 25 * 1024 * 1024;
+  const BATCH_LIMIT = 90 * 1024 * 1024;
+
   const root = document.querySelector("[data-upload-app]");
   if (!root) return;
 
@@ -30,6 +35,20 @@
     return response;
   };
 
+  const formatBytes = (bytes) => {
+    if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  };
+
+  const makeElement = (tag, className, text = "") => {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text) element.textContent = text;
+    return element;
+  };
+
+  const isPdf = (file) => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+
   /* ---------------------------------------------------------------- *
    * Submitting is public: no session check, no sign-in, no gating.    *
    * ---------------------------------------------------------------- */
@@ -40,43 +59,74 @@
     const selectedFiles = root.querySelector("[data-selected-files]");
     const uploadStatus = root.querySelector("[data-upload-status]");
     const submitButton = root.querySelector("[data-submit-button]");
+    const sourceInput = root.querySelector("[data-source-input]");
 
-    fileInput.addEventListener("change", () => {
-      selectedFiles.replaceChildren();
-      if (!fileInput.files.length) return;
-      const summary = document.createElement("p");
-      summary.textContent = `${fileInput.files.length} image${fileInput.files.length === 1 ? "" : "s"} selected`;
-      selectedFiles.append(summary);
+    const describeSelection = () => {
+      if (!selectedFiles) return;
+      const files = Array.from(fileInput.files);
+      if (!files.length) {
+        selectedFiles.replaceChildren(
+          makeElement("p", "cb-selected-files__empty", "No files chosen — a recipe link on its own is fine."),
+        );
+        return;
+      }
       const list = document.createElement("ul");
-      Array.from(fileInput.files).forEach((file) => {
+      files.forEach((file) => {
         const item = document.createElement("li");
-        item.textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
+        item.append(
+          makeElement("span", "cb-selected-files__kind", isPdf(file) ? "PDF" : "Photo"),
+          makeElement("span", "cb-selected-files__name", file.name),
+          makeElement("span", "cb-selected-files__size", formatBytes(file.size)),
+        );
         list.append(item);
       });
-      selectedFiles.append(list);
-    });
+      selectedFiles.replaceChildren(
+        makeElement(
+          "p",
+          "cb-selected-files__summary",
+          `${files.length} file${files.length === 1 ? "" : "s"} selected`,
+        ),
+        list,
+      );
+    };
+
+    const selectionProblem = () => {
+      const files = Array.from(fileInput.files);
+      const source = sourceInput ? sourceInput.value.trim() : "";
+      if (!files.length && !source) {
+        return "Attach at least one photo or PDF, or paste a recipe link.";
+      }
+      if (files.length > MAX_FILES) {
+        return `Attach no more than ${MAX_FILES} files.`;
+      }
+      const tooBig = files.find((file) =>
+        isPdf(file) ? file.size > DOCUMENT_LIMIT : file.size > IMAGE_LIMIT,
+      );
+      if (tooBig) {
+        return isPdf(tooBig)
+          ? `${tooBig.name} is larger than the 25 MB PDF limit.`
+          : `${tooBig.name} is larger than the 15 MB image limit.`;
+      }
+      if (files.reduce((total, file) => total + file.size, 0) > BATCH_LIMIT) {
+        return "The selected files must total 90 MB or less.";
+      }
+      return "";
+    };
+
+    fileInput.addEventListener("change", describeSelection);
+    if (sourceInput) {
+      sourceInput.addEventListener("input", () => setStatus(uploadStatus, ""));
+    }
 
     uploadForm.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (!fileInput.files.length) {
-        setStatus(uploadStatus, "Select at least one image.", "error");
-        return;
-      }
-      const files = Array.from(fileInput.files);
-      if (files.length > 20) {
-        setStatus(uploadStatus, "Select no more than 20 images.", "error");
-        return;
-      }
-      if (files.some((file) => file.size > 15 * 1024 * 1024)) {
-        setStatus(uploadStatus, "Each image must be 15 MB or smaller.", "error");
-        return;
-      }
-      if (files.reduce((total, file) => total + file.size, 0) > 90 * 1024 * 1024) {
-        setStatus(uploadStatus, "The selected images must total 90 MB or less.", "error");
+      const problem = selectionProblem();
+      if (problem) {
+        setStatus(uploadStatus, problem, "error");
         return;
       }
       submitButton.disabled = true;
-      setStatus(uploadStatus, "Uploading and validating images…");
+      setStatus(uploadStatus, "Uploading and checking your files…");
       try {
         const response = await request("/api/submissions", {
           method: "POST",
@@ -88,10 +138,13 @@
         }
         const submission = await response.json();
         uploadForm.reset();
-        selectedFiles.replaceChildren();
+        describeSelection();
+        const count = submission.files.length;
         setStatus(
           uploadStatus,
-          `Thank you — ${submission.images.length} image${submission.images.length === 1 ? "" : "s"} sent for review.`,
+          count
+            ? `Thank you — ${count} file${count === 1 ? "" : "s"} sent for review.`
+            : "Thank you — your recipe link was sent for review.",
           "success",
         );
       } catch {
@@ -100,6 +153,8 @@
         submitButton.disabled = false;
       }
     });
+
+    describeSelection();
   }
 
   /* ---------------------------------------------------------------- *
@@ -125,7 +180,9 @@
     authPanel.hidden = true;
     privatePanel.hidden = false;
     if (accessIdentity) {
-      accessIdentity.textContent = email ? `Signed in with Cloudflare Access as ${email}` : "Signed in with Cloudflare Access";
+      accessIdentity.textContent = email
+        ? `Signed in with Cloudflare Access as ${email}`
+        : "Signed in with Cloudflare Access";
     }
     loadQueue();
   }
@@ -136,16 +193,60 @@
     });
   });
 
-  const makeElement = (tag, className, text = "") => {
-    const element = document.createElement(tag);
-    if (className) element.className = className;
-    if (text) element.textContent = text;
-    return element;
-  };
+  const renderQueuedFile = (item) => {
+    const figure = document.createElement("figure");
+    figure.className = `cb-queued-file cb-queued-file--${item.kind}`;
 
-  const formatBytes = (bytes) => {
-    if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
-    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    const link = document.createElement("a");
+    link.href = item.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.title = item.kind === "document" ? "Open the PDF in a new tab" : "Open the original image";
+
+    if (item.kind === "document") {
+      const preview = document.createElement("embed");
+      preview.type = "application/pdf";
+      preview.src = item.url;
+      preview.setAttribute("title", item.original_name);
+      link.className = "cb-queued-file__document";
+      link.append(preview, makeElement("span", "cb-pdf-badge", "PDF"));
+    } else {
+      const preview = document.createElement("img");
+      preview.src = item.url;
+      preview.alt = item.original_name;
+      preview.loading = "lazy";
+      link.append(preview);
+    }
+
+    const caption = document.createElement("figcaption");
+    const details = document.createElement("div");
+    details.append(
+      makeElement("strong", "", item.original_name),
+      makeElement(
+        "span",
+        "",
+        item.kind === "document"
+          ? `PDF · ${item.pages} page${item.pages === 1 ? "" : "s"} · ${formatBytes(item.size)}`
+          : `${item.width}×${item.height} · ${formatBytes(item.size)}`,
+      ),
+    );
+
+    const remove = makeElement("button", "cb-image-delete", "Delete");
+    remove.type = "button";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm(`Delete ${item.original_name}?`)) return;
+      remove.disabled = true;
+      const response = await request(item.url, { method: "DELETE" });
+      if (response.ok) loadQueue();
+      else {
+        setStatus(queueStatus, await errorMessage(response), "error");
+        remove.disabled = false;
+      }
+    });
+
+    caption.append(details, remove);
+    figure.append(link, caption);
+    return figure;
   };
 
   const renderQueue = (submissions) => {
@@ -155,7 +256,7 @@
       const empty = makeElement("div", "cb-empty-state");
       empty.append(
         makeElement("strong", "", "No submissions waiting"),
-        makeElement("p", "", "New recipe images will appear here after upload."),
+        makeElement("p", "", "New recipe uploads will appear here."),
       );
       reviewQueue.append(empty);
       return;
@@ -172,7 +273,7 @@
       const deleteSubmission = makeElement("button", "cb-danger-button", "Delete submission");
       deleteSubmission.type = "button";
       deleteSubmission.addEventListener("click", async () => {
-        if (!window.confirm(`Delete “${submission.title}” and all of its images?`)) return;
+        if (!window.confirm(`Delete “${submission.title}” and all of its files?`)) return;
         deleteSubmission.disabled = true;
         const response = await request(`/admin/api/submissions/${encodeURIComponent(submission.id)}`, {
           method: "DELETE",
@@ -186,47 +287,31 @@
       heading.append(titleGroup, deleteSubmission);
       card.append(heading);
 
+      if (submission.source_url) {
+        const source = document.createElement("p");
+        source.className = "cb-submission-card__source";
+        const sourceLink = document.createElement("a");
+        sourceLink.href = submission.source_url;
+        sourceLink.target = "_blank";
+        sourceLink.rel = "noopener noreferrer";
+        sourceLink.textContent = submission.source_url;
+        source.append("Recipe link: ", sourceLink);
+        card.append(source);
+      }
+
       if (submission.notes) {
         card.append(makeElement("p", "cb-submission-card__notes", submission.notes));
       }
 
-      const imageGrid = makeElement("div", "cb-upload-image-grid");
-      submission.images.forEach((image) => {
-        const figure = document.createElement("figure");
-        const link = document.createElement("a");
-        link.href = image.url;
-        link.target = "_blank";
-        link.rel = "noopener";
-        link.title = "Open original image";
-        const preview = document.createElement("img");
-        preview.src = image.url;
-        preview.alt = image.original_name;
-        preview.loading = "lazy";
-        link.append(preview);
+      const files = submission.files || [];
+      if (!files.length) {
+        card.append(makeElement("p", "cb-submission-card__notes", "No files attached — link only."));
+      } else {
+        const grid = makeElement("div", "cb-upload-image-grid");
+        files.forEach((item) => grid.append(renderQueuedFile(item)));
+        card.append(grid);
+      }
 
-        const caption = document.createElement("figcaption");
-        const details = document.createElement("div");
-        details.append(
-          makeElement("strong", "", image.original_name),
-          makeElement("span", "", `${image.width}×${image.height} · ${formatBytes(image.size)}`),
-        );
-        const deleteImage = makeElement("button", "cb-image-delete", "Delete");
-        deleteImage.type = "button";
-        deleteImage.addEventListener("click", async () => {
-          if (!window.confirm(`Delete ${image.original_name}?`)) return;
-          deleteImage.disabled = true;
-          const response = await request(image.url, { method: "DELETE" });
-          if (response.ok) loadQueue();
-          else {
-            setStatus(queueStatus, await errorMessage(response), "error");
-            deleteImage.disabled = false;
-          }
-        });
-        caption.append(details, deleteImage);
-        figure.append(link, caption);
-        imageGrid.append(figure);
-      });
-      card.append(imageGrid);
       reviewQueue.append(card);
     });
   };
@@ -241,7 +326,8 @@
         return;
       }
       const body = await response.json();
-      setStatus(queueStatus, `${body.submissions.length} submission${body.submissions.length === 1 ? "" : "s"}`);
+      const total = body.submissions.length;
+      setStatus(queueStatus, `${total} submission${total === 1 ? "" : "s"}`);
       renderQueue(body.submissions);
     } catch {
       setStatus(queueStatus, "The review queue is unavailable.", "error");

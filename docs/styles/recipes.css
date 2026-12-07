@@ -614,6 +614,14 @@
   margin: 2rem 0 4rem;
 }
 
+/* The panels are toggled with the `hidden` attribute, but `display: grid`
+   below outranks the user-agent's `[hidden] { display: none }`, which left the
+   "Access required" panel visible over a rendered queue. Keep this rule
+   winning so `hidden` always means hidden. */
+.cb-upload-app [hidden] {
+  display: none !important;
+}
+
 .cb-auth-panel,
 .cb-upload-panel,
 .cb-review-panel {
@@ -1101,6 +1109,110 @@
   .md-typeset .ingredients-cols {
     columns: 1;
   }
+}
+
+/* --- submission file list: photos and PDFs alike --- */
+
+.cb-selected-files {
+  font-size: 0.66rem;
+  margin-top: 0.6rem;
+}
+
+.cb-selected-files__empty,
+.cb-selected-files__summary {
+  color: var(--cb-card-meta);
+  margin: 0;
+}
+
+.cb-selected-files ul {
+  display: grid;
+  gap: 0.3rem;
+  list-style: none;
+  margin: 0.45rem 0 0;
+  padding: 0;
+}
+
+.cb-selected-files li {
+  align-items: center;
+  background: var(--cb-cream);
+  border: 1px solid var(--cb-card-line);
+  border-radius: 0.45rem;
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.4rem 0.6rem;
+}
+
+.cb-selected-files__kind {
+  background: var(--cb-hero-bg);
+  border-radius: 0.3rem;
+  color: #fff;
+  flex: none;
+  font-size: 0.55rem;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  padding: 0.12rem 0.4rem;
+  text-transform: uppercase;
+}
+
+.cb-selected-files__name {
+  color: var(--cb-ink);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cb-selected-files__size {
+  color: var(--cb-card-meta);
+  flex: none;
+}
+
+.cb-field-hint {
+  color: var(--cb-card-meta);
+  font-size: 0.62rem;
+  margin: 0.35rem 0 0;
+}
+
+/* --- PDFs in the review queue --- */
+
+.cb-submission-card__source {
+  font-size: 0.68rem;
+  margin: 0.55rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.cb-upload-image-grid figure.cb-queued-file--document {
+  grid-column: 1 / -1;
+}
+
+.cb-upload-image-grid .cb-queued-file__document {
+  align-items: center;
+  display: flex;
+  height: 22rem;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+}
+
+.cb-upload-image-grid .cb-queued-file__document embed {
+  border: 0;
+  height: 100%;
+  width: 100%;
+}
+
+.cb-pdf-badge {
+  background: var(--cb-coral);
+  border-radius: 0.3rem;
+  color: #fff;
+  font-size: 0.55rem;
+  font-weight: 750;
+  left: 0.55rem;
+  letter-spacing: 0.06em;
+  padding: 0.15rem 0.4rem;
+  position: absolute;
+  top: 0.55rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

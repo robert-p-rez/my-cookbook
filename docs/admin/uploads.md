@@ -7,8 +7,9 @@ hide:
 # Review Uploads
 
 <p class="cb-page-intro">
-Private review queue for submitted recipe images. Inspect the originals, remove
-individual images, and delete a submission after the recipe has been published.
+Private review queue for submitted recipe material — photos, PDFs, and links.
+Inspect the originals, remove individual files, and delete a submission once
+the recipe has been published.
 </p>
 
 <div class="cb-upload-app" data-upload-app data-mode="admin">
