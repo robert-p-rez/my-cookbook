@@ -12,18 +12,21 @@ header:
 The write is protected against cross-site posts by the ``Origin`` check, and
 against trivial abuse by a per-client rate limit.
 
-*Admin* — reviewing, reading, and deleting submissions stays private:
+*Admin* — reviewing, reading, and deleting submissions stays private. These
+routes live under ``/admin/`` rather than ``/api/`` so the Cloudflare Access
+rule that already protects the review page covers them too, with no separate
+path to remember:
 
-    GET    /api/admin/session
-    GET    /api/admin/submissions
-    GET    /api/admin/submissions/{id}/images/{filename}
-    DELETE /api/admin/submissions/{id}/images/{filename}
-    DELETE /api/admin/submissions/{id}
+    GET    /admin/api/session
+    GET    /admin/api/submissions
+    GET    /admin/api/submissions/{id}/images/{filename}
+    DELETE /admin/api/submissions/{id}/images/{filename}
+    DELETE /admin/api/submissions/{id}
 
-These routes **fail closed**: they require the Cloudflare Access identity
-header and reject anything without it. There is deliberately no fallback
-identity, so a request that reaches the service without passing through Access
-is refused rather than trusted.
+They **fail closed**: they require the Cloudflare Access identity header and
+reject anything without it. There is deliberately no fallback identity, so a
+request that reaches the service without passing through Access is refused
+rather than trusted.
 """
 
 from __future__ import annotations
@@ -228,7 +231,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         copy["images"] = [
             {
                 **image,
-                "url": f"/api/admin/submissions/{submission_id}/images/{image['filename']}",
+                "url": f"/admin/api/submissions/{submission_id}/images/{image['filename']}",
             }
             for image in manifest.get("images", [])
         ]
@@ -373,13 +376,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for upload in images:
                 await upload.close()
 
-    @app.get("/api/admin/session")
+    @app.get("/admin/api/session")
     async def session_status(
         identity: AccessIdentity = Depends(require_admin_identity),
     ) -> dict[str, str | bool]:
         return {"authenticated": True, "email": identity.email}
 
-    @app.get("/api/admin/submissions")
+    @app.get("/admin/api/submissions")
     async def list_submissions(
         _: AccessIdentity = Depends(require_admin_identity),
     ) -> dict[str, list[dict[str, Any]]]:
@@ -396,7 +399,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         submissions.sort(key=lambda item: item["uploaded_at"], reverse=True)
         return {"submissions": submissions}
 
-    @app.get("/api/admin/submissions/{submission_id}/images/{filename}")
+    @app.get("/admin/api/submissions/{submission_id}/images/{filename}")
     async def get_image(
         submission_id: str,
         filename: str,
@@ -413,7 +416,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Image not found")
         return FileResponse(image_path, media_type=image["content_type"])
 
-    @app.delete("/api/admin/submissions/{submission_id}/images/{filename}")
+    @app.delete("/admin/api/submissions/{submission_id}/images/{filename}")
     async def delete_image(
         submission_id: str,
         filename: str,
@@ -434,7 +437,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         save_manifest(manifest)
         return admin_manifest(manifest)
 
-    @app.delete("/api/admin/submissions/{submission_id}", status_code=204)
+    @app.delete("/admin/api/submissions/{submission_id}", status_code=204)
     async def delete_submission(
         submission_id: str,
         request: Request,

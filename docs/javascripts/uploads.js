@@ -174,7 +174,7 @@
       deleteSubmission.addEventListener("click", async () => {
         if (!window.confirm(`Delete “${submission.title}” and all of its images?`)) return;
         deleteSubmission.disabled = true;
-        const response = await request(`/api/admin/submissions/${encodeURIComponent(submission.id)}`, {
+        const response = await request(`/admin/api/submissions/${encodeURIComponent(submission.id)}`, {
           method: "DELETE",
         });
         if (response.ok) loadQueue();
@@ -235,7 +235,7 @@
     if (!reviewQueue) return;
     setStatus(queueStatus, "Loading submissions…");
     try {
-      const response = await request("/api/admin/submissions");
+      const response = await request("/admin/api/submissions");
       if (!response.ok) {
         setStatus(queueStatus, await errorMessage(response), "error");
         return;
@@ -252,7 +252,7 @@
   if (refreshButton) refreshButton.addEventListener("click", loadQueue);
 
   if (isAdmin) {
-    request("/api/admin/session")
+    request("/admin/api/session")
       .then(async (response) => {
         if (!response.ok) {
           showAccessRequired(await errorMessage(response));

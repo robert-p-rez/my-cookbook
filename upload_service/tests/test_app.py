@@ -184,22 +184,22 @@ def test_admin_routes_reject_anonymous_callers(tmp_path) -> None:
     client = public_client(tmp_path)
     submission = submit(client).json()
 
-    assert client.get("/api/admin/session").status_code == 403
-    assert client.get("/api/admin/submissions").status_code == 403
+    assert client.get("/admin/api/session").status_code == 403
+    assert client.get("/admin/api/submissions").status_code == 403
     assert (
         client.get(
-            f"/api/admin/submissions/{submission['id']}/images/"
+            f"/admin/api/submissions/{submission['id']}/images/"
             f"{submission['images'][0]['filename']}"
         ).status_code
         == 403
     )
-    assert client.delete(f"/api/admin/submissions/{submission['id']}").status_code == 403
+    assert client.delete(f"/admin/api/submissions/{submission['id']}").status_code == 403
 
 
 def test_admin_routes_accept_the_access_identity(tmp_path) -> None:
     client = admin_client(tmp_path)
 
-    session = client.get("/api/admin/session")
+    session = client.get("/admin/api/session")
     assert session.status_code == 200
     assert session.json() == {"authenticated": True, "email": ADMIN_EMAIL}
 
@@ -219,11 +219,11 @@ def test_review_queue_flow(tmp_path) -> None:
     assert len(submission["images"]) == 2
 
     reviewer = admin_client(tmp_path)
-    queue = reviewer.get("/api/admin/submissions")
+    queue = reviewer.get("/admin/api/submissions")
     assert queue.status_code == 200
     listed = queue.json()["submissions"][0]
     assert listed["title"] == "Test recipe"
-    assert listed["images"][0]["url"].startswith("/api/admin/submissions/")
+    assert listed["images"][0]["url"].startswith("/admin/api/submissions/")
 
     image = reviewer.get(listed["images"][0]["url"])
     assert image.status_code == 200
@@ -233,13 +233,13 @@ def test_review_queue_flow(tmp_path) -> None:
     assert removed_image.status_code == 200
     assert len(removed_image.json()["images"]) == 1
 
-    removed_submission = reviewer.delete(f"/api/admin/submissions/{submission['id']}")
+    removed_submission = reviewer.delete(f"/admin/api/submissions/{submission['id']}")
     assert removed_submission.status_code == 204
-    assert reviewer.get("/api/admin/submissions").json()["submissions"] == []
+    assert reviewer.get("/admin/api/submissions").json()["submissions"] == []
 
 
 def test_unknown_or_malformed_submission_is_404(tmp_path) -> None:
     client = admin_client(tmp_path)
 
-    assert client.delete("/api/admin/submissions/" + "0" * 32).status_code == 404
-    assert client.delete("/api/admin/submissions/not-a-valid-id").status_code == 404
+    assert client.delete("/admin/api/submissions/" + "0" * 32).status_code == 404
+    assert client.delete("/admin/api/submissions/not-a-valid-id").status_code == 404

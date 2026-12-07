@@ -130,13 +130,16 @@ Public — no sign-in, for anyone with the link:
 Admin — requires Cloudflare Access, fail-closed:
 
 - Review and delete submissions at `https://cook.perezdev.com/admin/uploads/`.
-- `GET /api/admin/session`, `GET|DELETE /api/admin/submissions/...`.
+- `GET /admin/api/session`, `GET|DELETE /admin/api/submissions/...`.
+- The admin API deliberately sits under `/admin/` rather than `/api/`, so the
+  Access rule that already protects the review page covers it too — one prefix
+  to protect, nothing extra to remember in the dashboard.
 - These routes demand the `cf-access-authenticated-user-email` header and
   reject anything without it. There is no fallback identity, so traffic that
   somehow bypasses Access is refused rather than trusted.
-- **Cloudflare Access must cover `/admin/*` and `/api/admin/*`.** Do not put
-  `/submit*` or `/api/submissions` behind Access — that would put a login back
-  in front of public submission.
+- Cloudflare Access should cover `/admin/*` only. `/submit*` and
+  `/api/submissions` must stay outside it, or a login reappears in front of
+  public submission.
 
 Other details:
 
