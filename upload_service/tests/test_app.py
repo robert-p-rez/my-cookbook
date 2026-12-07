@@ -82,3 +82,73 @@ def test_non_image_upload_is_rejected_and_removed(tmp_path) -> None:
     )
     assert response.status_code == 400
     assert list(tmp_path.iterdir()) == []
+
+
+def test_title_and_notes_are_validated(tmp_path) -> None:
+    client = authenticated_client(tmp_path)
+
+    short_title = client.post(
+        "/api/submissions",
+        data={"title": "x"},
+        files=[("images", ("a.jpg", image_bytes(), "image/jpeg"))],
+        headers={"Origin": ORIGIN},
+    )
+    assert short_title.status_code == 422
+
+    long_title = client.post(
+        "/api/submissions",
+        data={"title": "x" * 121},
+        files=[("images", ("a.jpg", image_bytes(), "image/jpeg"))],
+        headers={"Origin": ORIGIN},
+    )
+    assert long_title.status_code == 422
+
+    long_notes = client.post(
+        "/api/submissions",
+        data={"title": "Valid title", "notes": "n" * 5_001},
+        files=[("images", ("a.jpg", image_bytes(), "image/jpeg"))],
+        headers={"Origin": ORIGIN},
+    )
+    assert long_notes.status_code == 422
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_empty_image_is_rejected(tmp_path) -> None:
+    client = authenticated_client(tmp_path)
+
+    response = client.post(
+        "/api/submissions",
+        data={"title": "Empty image"},
+        files=[("images", ("empty.jpg", b"", "image/jpeg"))],
+        headers={"Origin": ORIGIN},
+    )
+    assert response.status_code == 400
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_more_than_twenty_images_is_rejected(tmp_path) -> None:
+    client = authenticated_client(tmp_path)
+
+    response = client.post(
+        "/api/submissions",
+        data={"title": "Too many"},
+        files=[
+            ("images", (f"{index}.jpg", image_bytes(), "image/jpeg"))
+            for index in range(21)
+        ],
+        headers={"Origin": ORIGIN},
+    )
+    assert response.status_code == 422
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unknown_or_malformed_submission_is_404(tmp_path) -> None:
+    client = authenticated_client(tmp_path)
+
+    missing = client.delete(
+        "/api/submissions/" + "0" * 32, headers={"Origin": ORIGIN}
+    )
+    assert missing.status_code == 404
+
+    malformed = client.delete("/api/submissions/not-a-valid-id", headers={"Origin": ORIGIN})
+    assert malformed.status_code == 404
