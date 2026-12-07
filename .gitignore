@@ -12,3 +12,6 @@ __pycache__/
 
 # MkDocs build output
 site/
+
+# Visual Studio
+.vs/
