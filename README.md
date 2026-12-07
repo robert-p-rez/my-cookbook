@@ -165,35 +165,46 @@ Other details:
 
 ### Restricting who can submit
 
-Open by default: anyone with the link can send material. To narrow it to
-invited people, use both layers — one does the real work, the other closes the
-gap the first one cannot reach.
+Open by default: anyone with the link can send material. Three modes, set on
+the upload-api service:
 
-1. **Cloudflare Access on the submit surface.** Add a self-hosted Access
-   application for `cook.perezdev.com` covering `/submit*` **and**
-   `/api/submissions`, with an **Allow** policy listing the family addresses and
-   **One-time PIN** as the identity provider. Set the session duration long (a
-   month or more) so each person proves who they are once per device rather than
-   on every visit. Keep it a separate application from `/admin/*`: your admin
-   list and your family list are different lists, and merging them means every
-   relative can delete submissions.
-2. **`SUBMITTER_ALLOWLIST` in the service.** Set it to the same comma-separated
-   addresses. The write route then requires a Cloudflare Access identity that is
-   on the list, and **refuses a request carrying no identity** rather than
-   assuming it is fine.
+- **Open** (default) — anyone with the link.
+- **Validated** — `SUBMIT_REQUIRES_IDENTITY=true`. The caller must have
+  confirmed an address with Cloudflare Access first. Anyone who does can
+  submit; nobody needs pre-approval.
+- **Invite-only** — `SUBMITTER_ALLOWLIST=gabby@example.com,aunt@example.com`.
+  Only those addresses, still failing closed on a missing identity.
 
-Layer 2 is not redundant: `cookbook.home.arpa` is served straight off
-`10.0.0.6` by the `lan-portals` Caddy instance and never passes through
-Cloudflare, so Access cannot gate that path — only the service can.
+Validated mode is the recommended one, and it is deliberately paired with
+attribution and revocation rather than pre-screening:
+
+1. **Cloudflare Access application** for `cook.perezdev.com` covering
+   `/submit*` **and** `/api/submissions`, policy Allow with **One-time PIN**,
+   session duration long (a month or more) so each person proves their address
+   once per device. Keep it separate from `/admin/*` — merging them means every
+   relative who can submit can also delete things.
+2. **`SUBMIT_REQUIRES_IDENTITY=true`** in the service.
+
+Attribution is the point of the validated mode. Everyone who confirms an
+address gets a GUID, every submission records the address that sent it, and the
+review page lists people with a **Deny & delete** action that removes
+everything they sent and blocks them from sending more. Denial is keyed by
+address, so it holds however they come back — including on the GUID cookie.
 
 ```yaml
 # /opt/desktop-services/compose.yaml, on the upload-api service
-"SUBMITTER_ALLOWLIST": "gabby@example.com,aunt@example.com"
+"SUBMIT_REQUIRES_IDENTITY": "true"
 ```
 
-then `docker compose up -d --no-deps upload-api`. With layer 2 on, the LAN
-portal's submit form stops working by design; everyone should use the public URL,
-which is reachable from inside the house too.
+then `docker compose up -d --no-deps upload-api`. Order matters: the identity
+header is only trustworthy on paths Cloudflare Access actually covers, because a
+client that can reach the origin directly could send
+`Cf-Access-Authenticated-User-Email` itself. Create the Access application —
+covering `/api/submissions`, not just the page — before flipping the switch.
+
+For the record on the LAN portal: `cookbook.home.arpa` is a Caddy route on
+`10.0.0.6`, but it proxies to the *dev* stack on `10.0.0.44:8789`, not to the
+production container, so it is not a second way into production.
 
 Keep the `Origin` check and the rate limit either way — they stop another site
 posting through a visitor's browser, and bulk abuse. Cloudflare Turnstile is
