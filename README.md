@@ -141,7 +141,8 @@ Admin — requires Cloudflare Access, fail-closed:
   somehow bypasses Access is refused rather than trusted.
 - Cloudflare Access should cover `/admin/*` only. `/submit*` and
   `/api/submissions` must stay outside it, or a login reappears in front of
-  public submission.
+  public submission. (If you do gate submission, gate it deliberately — see
+  below.)
 
 Other details:
 
@@ -161,6 +162,43 @@ Other details:
   though it is served from the site's own origin.
 - Delete each submission from the review page after its recipe has been added
   to the cookbook.
+
+### Restricting who can submit
+
+Open by default: anyone with the link can send material. To narrow it to
+invited people, use both layers — one does the real work, the other closes the
+gap the first one cannot reach.
+
+1. **Cloudflare Access on the submit surface.** Add a self-hosted Access
+   application for `cook.perezdev.com` covering `/submit*` **and**
+   `/api/submissions`, with an **Allow** policy listing the family addresses and
+   **One-time PIN** as the identity provider. Set the session duration long (a
+   month or more) so each person proves who they are once per device rather than
+   on every visit. Keep it a separate application from `/admin/*`: your admin
+   list and your family list are different lists, and merging them means every
+   relative can delete submissions.
+2. **`SUBMITTER_ALLOWLIST` in the service.** Set it to the same comma-separated
+   addresses. The write route then requires a Cloudflare Access identity that is
+   on the list, and **refuses a request carrying no identity** rather than
+   assuming it is fine.
+
+Layer 2 is not redundant: `cookbook.home.arpa` is served straight off
+`10.0.0.6` by the `lan-portals` Caddy instance and never passes through
+Cloudflare, so Access cannot gate that path — only the service can.
+
+```yaml
+# /opt/desktop-services/compose.yaml, on the upload-api service
+"SUBMITTER_ALLOWLIST": "gabby@example.com,aunt@example.com"
+```
+
+then `docker compose up -d --no-deps upload-api`. With layer 2 on, the LAN
+portal's submit form stops working by design; everyone should use the public URL,
+which is reachable from inside the house too.
+
+Keep the `Origin` check and the rate limit either way — they stop another site
+posting through a visitor's browser, and bulk abuse. Cloudflare Turnstile is
+worth adding alongside an allow-list, but it is not a substitute: it separates
+bots from humans, not friends from strangers.
 
 ## Recipe source files
 

@@ -48,8 +48,8 @@ def public_client(tmp_path, **overrides) -> TestClient:
     return TestClient(create_app(settings), base_url=ORIGIN, headers={"Origin": ORIGIN})
 
 
-def admin_client(tmp_path, **overrides) -> TestClient:
-    """A reviewer who arrived through Cloudflare Access."""
+def identified_client(tmp_path, email: str, **overrides) -> TestClient:
+    """A caller who arrived through Cloudflare Access as `email`."""
     settings = Settings(
         upload_root=tmp_path,
         allowed_origins=(ORIGIN, LAN_ORIGIN),
@@ -60,10 +60,15 @@ def admin_client(tmp_path, **overrides) -> TestClient:
         base_url=ORIGIN,
         headers={
             "Origin": ORIGIN,
-            "Cf-Access-Authenticated-User-Email": ADMIN_EMAIL,
+            "Cf-Access-Authenticated-User-Email": email,
             "Cf-Access-User-Id": "user-123",
         },
     )
+
+
+def admin_client(tmp_path, **overrides) -> TestClient:
+    """A reviewer who arrived through Cloudflare Access."""
+    return identified_client(tmp_path, ADMIN_EMAIL, **overrides)
 
 
 def submit(client: TestClient, title: str = "Test recipe", files=None, **data):
@@ -271,6 +276,60 @@ def test_more_than_twenty_files_is_rejected(tmp_path) -> None:
 
     assert response.status_code == 422
     assert list(tmp_path.iterdir()) == []
+
+
+# --- gating who may submit ------------------------------------------------
+
+
+def test_submitting_is_open_when_no_allowlist_is_configured(tmp_path) -> None:
+    client = public_client(tmp_path)
+
+    assert submit(client, "Anyone with the link").status_code == 201
+
+
+def test_an_allowlist_refuses_a_caller_with_no_identity(tmp_path) -> None:
+    client = public_client(tmp_path, submitter_allowlist=(ADMIN_EMAIL,))
+
+    response = submit(client, "Anonymous")
+
+    assert response.status_code == 403
+    assert "invited" in response.json()["detail"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_allowlist_refuses_an_uninvited_identity(tmp_path) -> None:
+    client = identified_client(
+        tmp_path, "stranger@example.com", submitter_allowlist=(ADMIN_EMAIL,)
+    )
+
+    assert submit(client, "Stranger").status_code == 403
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_allowlist_admits_an_invited_identity(tmp_path) -> None:
+    client = identified_client(tmp_path, "aunt@example.com", submitter_allowlist=("aunt@example.com",))
+
+    assert submit(client, "Aunt's casserole").status_code == 201
+
+
+def test_an_allowlist_ignores_email_case(tmp_path) -> None:
+    client = identified_client(
+        tmp_path, "Aunt@Example.COM", submitter_allowlist=("aunt@example.com",)
+    )
+
+    assert submit(client, "Shouty address").status_code == 201
+
+
+def test_the_queue_records_who_submitted(tmp_path) -> None:
+    family = identified_client(
+        tmp_path, "aunt@example.com", submitter_allowlist=("aunt@example.com",)
+    )
+    assert submit(family, "Aunt's casserole").status_code == 201
+
+    listed = (
+        admin_client(tmp_path).get("/admin/api/submissions").json()["submissions"][0]
+    )
+    assert listed["submitted_by"] == "aunt@example.com"
 
 
 # --- admin surface: must fail closed -------------------------------------

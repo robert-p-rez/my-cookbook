@@ -267,7 +267,12 @@
       const heading = makeElement("header", "cb-submission-card__heading");
       const titleGroup = document.createElement("div");
       titleGroup.append(
-        makeElement("span", "cb-submission-card__date", new Date(submission.uploaded_at).toLocaleString()),
+        makeElement(
+          "span",
+          "cb-submission-card__date",
+          new Date(submission.uploaded_at).toLocaleString() +
+            (submission.submitted_by ? ` · ${submission.submitted_by}` : ""),
+        ),
         makeElement("h3", "", submission.title),
       );
       const deleteSubmission = makeElement("button", "cb-danger-button", "Delete submission");

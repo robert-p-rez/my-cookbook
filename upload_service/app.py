@@ -4,14 +4,17 @@ Two surfaces, deliberately separated:
 
 *Public* — anyone with the link can read the submit page and send recipe
 material: photos of a card, a PDF (a print-to-PDF of a recipe page works), or
-just a link. Submitting must never require a login, so nothing here consults an
-identity header:
+just a link. Submitting must never require an account of its own, so nothing
+here consults an identity header:
 
     GET  /api/health
     POST /api/submissions
 
-The write is protected against cross-site posts by the ``Origin`` check, and
-against trivial abuse by a per-client rate limit.
+Two guards apply to the write. It is protected against cross-site posts by the
+``Origin`` check, and against trivial abuse by a per-client rate limit. An
+optional ``SUBMITTER_ALLOWLIST`` narrows it further to invited people: when set,
+the caller must arrive through Cloudflare Access as one of those addresses, and
+a request with no identity is refused rather than assumed to be fine.
 
 *Admin* — reviewing, reading, and deleting submissions stays private. These
 routes live under ``/admin/`` rather than ``/api/`` so the Cloudflare Access
@@ -85,6 +88,7 @@ class Settings:
     allowed_origins: tuple[str, ...]
     submissions_per_window: int = 5
     rate_limit_window_seconds: int = 600
+    submitter_allowlist: tuple[str, ...] = ()
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -96,6 +100,10 @@ class Settings:
             for origin in raw_origins.split(",")
             if origin.strip()
         )
+        raw_allowlist = os.environ.get("SUBMITTER_ALLOWLIST", "")
+        allowlist = tuple(
+            email.strip().lower() for email in raw_allowlist.split(",") if email.strip()
+        )
         return cls(
             upload_root=Path(os.environ.get("UPLOAD_ROOT", "/data/uploads")).resolve(),
             allowed_origins=origins,
@@ -103,6 +111,7 @@ class Settings:
             rate_limit_window_seconds=int(
                 os.environ.get("RATE_LIMIT_WINDOW_SECONDS", "600")
             ),
+            submitter_allowlist=allowlist,
         )
 
 
@@ -209,6 +218,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if origin not in settings.allowed_origins:
             raise HTTPException(status_code=403, detail="Request origin is not allowed")
 
+    def request_identity(request: Request) -> str:
+        """The Cloudflare Access email, or "" if the request did not come
+        through Access."""
+        return request.headers.get("cf-access-authenticated-user-email", "").strip()
+
     def require_admin_identity(request: Request) -> AccessIdentity:
         """Identity for the private surface. Fails closed.
 
@@ -216,13 +230,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         means the request did not come through Access, so it is refused rather
         than defaulted to something trusted.
         """
-        email = request.headers.get("cf-access-authenticated-user-email", "").strip()
+        email = request_identity(request)
         if not email:
             raise HTTPException(status_code=403, detail="Administrator access is required")
         return AccessIdentity(
             email=email,
             subject=request.headers.get("cf-access-user-id", "").strip(),
         )
+
+    def allows_submitter(email: str) -> bool:
+        """Whether this caller may submit at all.
+
+        An empty allow-list (the default) means anyone with the link can
+        submit, which is how this started. A configured list flips the write
+        route to invited-people-only, and **fails closed**: a request that
+        arrived without a Cloudflare Access identity is refused rather than
+        assumed to be fine. That is deliberate — it is the only check that
+        covers the LAN portal, which never passes through Cloudflare.
+        """
+        if not settings.submitter_allowlist:
+            return True
+        return bool(email) and email.lower() in settings.submitter_allowlist
 
     def client_key(request: Request) -> str:
         """Best available client address.
@@ -417,8 +445,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         notes: Annotated[str, Form()] = "",
         source_url: Annotated[str, Form()] = "",
     ) -> dict[str, Any]:
-        """Public: send recipe material for review. No sign-in required."""
+        """Send recipe material for review.
+
+        Open to anyone with the link unless ``SUBMITTER_ALLOWLIST`` is set, in
+        which case the caller must have arrived through Cloudflare Access as one
+        of the invited addresses.
+        """
         verify_origin(request)
+        submitter = request_identity(request)
+        if not allows_submitter(submitter):
+            raise HTTPException(
+                status_code=403, detail="Submissions are limited to invited people"
+            )
         if not limiter.allow(client_key(request)):
             raise HTTPException(
                 status_code=429,
@@ -465,6 +503,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "title": title,
                 "notes": notes,
                 "source_url": source_url,
+                "submitted_by": submitter,
                 "uploaded_at": datetime.now(timezone.utc).isoformat(),
                 "files": stored_files,
             }
