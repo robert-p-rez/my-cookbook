@@ -51,6 +51,7 @@ import threading
 import time
 import uuid
 import warnings
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,6 +71,8 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 from pypdf import PdfReader
+
+from .jobs import Worker, generation
 
 
 MAX_FILES = 20
@@ -103,6 +106,8 @@ class Settings:
     submitter_allowlist: tuple[str, ...] = ()
     require_identity: bool = False
     lan_submitter_email: str = "home@local"
+    openrouter_api_key: str = field(default="", repr=False)
+    openrouter_model: str = "google/gemini-3.5-flash"
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -121,6 +126,8 @@ class Settings:
         return cls(
             upload_root=Path(os.environ.get("UPLOAD_ROOT", "/data/uploads")).resolve(),
             allowed_origins=origins,
+            openrouter_api_key=os.environ.get("OPENROUTER_API_KEY", "").strip(),
+            openrouter_model=os.environ.get("OPENROUTER_MODEL") or cls.openrouter_model,
             submissions_per_window=int(os.environ.get("SUBMISSIONS_PER_WINDOW", "5")),
             rate_limit_window_seconds=int(
                 os.environ.get("RATE_LIMIT_WINDOW_SECONDS", "600")
@@ -326,9 +333,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         window_seconds=settings.rate_limit_window_seconds,
     )
     registry = SubmitterRegistry(settings.upload_root / REGISTRY_FILENAME)
+    worker = Worker(settings.upload_root, settings.openrouter_api_key, settings.openrouter_model)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if worker.key:
+            worker.thread.start()
+        try:
+            yield
+        finally:
+            worker.stop.set()
+            worker.wake.set()
+            if worker.thread.is_alive():
+                worker.thread.join(timeout=1)
 
     app = FastAPI(
         title="Cookbook upload service",
+        lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -466,6 +487,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Manifest for the review queue, carrying private file URLs."""
         submission_id = manifest["id"]
         copy = dict(manifest)
+        status = generation(submission_directory(submission_id))
+        if status:
+            copy["generation"] = status
         copy["files"] = [
             {
                 **item,
@@ -743,6 +767,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     samesite="lax",
                     path="/",
                 )
+            worker.enqueue(target)
             return receipt(manifest)
         except Exception:
             shutil.rmtree(target, ignore_errors=True)
@@ -773,6 +798,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 continue
         submissions.sort(key=lambda item: item["uploaded_at"], reverse=True)
         return {"submissions": submissions}
+
+    @app.get("/admin/api/submissions/{submission_id}/recipe.md")
+    async def download_recipe(
+        submission_id: str, _: AccessIdentity = Depends(require_admin_identity),
+    ) -> FileResponse:
+        path = submission_directory(submission_id) / "generation" / "recipe.md"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Recipe Markdown not available")
+        return FileResponse(
+            path, media_type="text/markdown", filename="recipe.md",
+            headers={"Content-Security-Policy": "sandbox"},
+        )
 
     @app.get("/admin/api/submitters")
     async def list_submitters(
@@ -874,6 +911,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if item is None:
             raise HTTPException(status_code=404, detail="File not found")
+        # Invalidate derivatives first. A worker returning from OpenRouter never
+        # recreates a generation directory that moderation has removed.
+        job = submission_directory(submission_id) / "generation"
+        if job.exists():
+            shutil.rmtree(job)
         (submission_directory(submission_id) / item["filename"]).unlink(
             missing_ok=True
         )

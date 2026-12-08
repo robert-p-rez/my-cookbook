@@ -8,9 +8,6 @@ services:
     pull_policy: build
     container_name: my-cookbook
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
     expose:
       - "8789"
     healthcheck:

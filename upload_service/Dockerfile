@@ -14,10 +14,10 @@ RUN groupadd --gid 10001 cookbook && \
     mkdir -p /data/uploads && \
     chown -R cookbook:cookbook /data/uploads
 
-COPY --chown=cookbook:cookbook app.py .
+COPY --chown=cookbook:cookbook *.py ./upload_service/
 
 USER cookbook
 
 EXPOSE 8790
 
-CMD ["uvicorn", "app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8790", "--no-server-header"]
+CMD ["uvicorn", "upload_service.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8790", "--no-server-header"]
