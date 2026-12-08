@@ -35,23 +35,52 @@ until a clean run clears it.
 
 ## Install or repair
 
+Run this in the WSL distro of `10.0.0.6` (`wsl -d FedoraLinux-44 -u root`), from
+a **reviewed checkout** on the Bazzite box (`~/git/my-cookbook`, branch
+`hermes`). Stage the four files on the Windows `E:` share first — the host sees
+it at `/mnt/e`, and copying through the share keeps the bytes verifiable:
+
 ```bash
-install -D -m 755 deploy/worker.py    /usr/local/lib/cookbook-cd/worker.py
-install -D -m 755 deploy/smoke.sh     /usr/local/lib/cookbook-cd/smoke.sh
-install -D -m 644 deploy/cookbook-cd.service /etc/systemd/system/cookbook-cd.service
-install -D -m 644 deploy/cookbook-cd.timer   /etc/systemd/system/cookbook-cd.timer
-mkdir -p -m 700 /var/lib/cookbook-cd
-printf '%s\n' "$(git rev-parse origin/hermes)" > /var/lib/cookbook-cd/floor
+# on the Bazzite desktop, from the reviewed checkout
+mkdir -p /var/mnt/windows-media-e/cookbook-cd-install
+install -m 644 deploy/worker.py deploy/smoke.sh \
+    deploy/cookbook-cd.service deploy/cookbook-cd.timer \
+    /var/mnt/windows-media-e/cookbook-cd-install/
+git rev-parse HEAD:deploy/worker.py HEAD:deploy/smoke.sh \
+    HEAD:deploy/cookbook-cd.service HEAD:deploy/cookbook-cd.timer
+printf '%s\n' "$(git rev-parse HEAD)"        # the SHA to record below
+```
+
+Then on the host, verify each staged file against its blob hash from that
+commit and install it:
+
+```bash
+cd /mnt/e/docker/git/my-cookbook            # for `git hash-object`
+sha1=$(git hash-object /mnt/e/cookbook-cd-install/worker.py)
+test "$sha1" = <blob hash from `git rev-parse HEAD:deploy/worker.py`>
+install -d -m 755 /usr/local/lib/cookbook-cd
+install -m 755 /mnt/e/cookbook-cd-install/worker.py /usr/local/lib/cookbook-cd/
+install -m 755 /mnt/e/cookbook-cd-install/smoke.sh  /usr/local/lib/cookbook-cd/
+install -m 644 /mnt/e/cookbook-cd-install/cookbook-cd.service /etc/systemd/system/
+install -m 644 /mnt/e/cookbook-cd-install/cookbook-cd.timer   /etc/systemd/system/
+install -d -m 700 /var/lib/cookbook-cd
+printf '%s\n' <reviewed commit> > /var/lib/cookbook-cd/floor
 systemd-analyze verify /etc/systemd/system/cookbook-cd.service
 systemctl daemon-reload
 systemctl enable --now cookbook-cd.timer
 ```
 
-Run these in the WSL distro of `10.0.0.6` (`wsl -d FedoraLinux-44 -u root`).
+On the host, `git` in `/mnt/e/docker/git/my-cookbook` may refuse with
+`dubious ownership` — pass `-c safe.directory=/mnt/e/docker/git/my-cookbook`
+rather than writing a global git config. That share path is the Windows
+checkout, which is a **separate clone** from `~/git/my-cookbook` and may sit on
+an older commit, so read the reviewed files from this session's checkout, not
+from it.
+
 `floor` must hold one reviewed full commit SHA that is an ancestor of the
 branch tip; it is the floor that stops the worker from ever deploying older
-history. Never install the worker from a fetched revision — copy it from a
-reviewed checkout.
+history. Never install the worker from the revision it will fetch — copy it
+from a reviewed checkout and check the blob hash.
 
 ## Verify a release
 
