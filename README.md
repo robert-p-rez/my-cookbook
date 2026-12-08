@@ -13,6 +13,16 @@ docker compose -f compose.dev.yml up --build
 
 Then open `http://localhost:8789`.
 
+## Tests
+
+```bash
+python -m pytest upload_service/tests deploy   # upload API, queue worker, deploy worker
+node --test tests/uploads.test.cjs             # submit and review UI
+```
+
+The test environment needs `pytest`, `httpx`, and `upload_service/requirements.txt`;
+the UI tests need only Node. No test reaches a provider API or holds a key.
+
 ## Production container
 
 The app does not run its own `cloudflared` container. Instead, it attaches to

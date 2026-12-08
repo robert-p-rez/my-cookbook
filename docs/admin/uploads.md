@@ -7,9 +7,10 @@ hide:
 # Review Uploads
 
 <p class="cb-page-intro">
-Private review queue for submitted recipe material — photos, PDFs, and links.
-Inspect the originals, remove individual files, and delete a submission once
-the recipe has been published.
+Review the original photos, PDFs, notes, and links here. When automatic drafting is enabled,
+select Refresh to check the status, then download the Markdown draft when it’s ready.
+Check the ingredients, quantities, and steps against the originals before publishing.
+If there’s no draft, use the originals as usual. Nothing is published automatically.
 </p>
 
 <div class="cb-upload-app" data-upload-app data-mode="admin">

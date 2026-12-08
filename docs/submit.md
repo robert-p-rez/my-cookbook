@@ -7,9 +7,8 @@ hide:
 # Submit a Recipe
 
 <p class="cb-page-intro">
-Have a recipe to add? Send photos of the card or clipping, attach a PDF, or
-just paste a link — anything works, and nothing needs an account. Everything
-lands in a private queue for review before it is published to the cookbook.
+Send photos of a recipe card or clipping, attach a PDF, or paste a recipe link.
+Your submission goes into a private review queue. Nothing is published to the cookbook automatically.
 </p>
 
 <div class="cb-upload-app" data-upload-app data-mode="submit">
@@ -19,7 +18,7 @@ lands in a private queue for review before it is published to the cookbook.
         <p class="cb-eyebrow">New submission</p>
         <h2>Send a recipe</h2>
       </div>
-      <p class="cb-access-identity" data-identity-line>Kept private until it is reviewed.</p>
+      <p class="cb-access-identity" data-identity-line>Private until it is reviewed.</p>
     </div>
 
     <aside class="cb-bookmark" data-bookmark hidden>
@@ -56,7 +55,7 @@ lands in a private queue for review before it is published to the cookbook.
       <textarea id="recipe-notes" name="notes" rows="4" maxlength="5000" placeholder="Photo order, missing steps, family notes, or anything else that helps."></textarea>
 
       <div class="cb-form-footer">
-        <p>Files or a link — at least one. Everything stays private until it is reviewed.</p>
+        <p>Include at least one file or a recipe link. If automatic drafting is enabled, your photos, PDFs, notes, and links may be sent to OpenRouter and its model provider to prepare a recipe draft for the reviewer. Leave out anything you don’t want to share with them.</p>
         <button class="md-button md-button--primary" type="submit" data-submit-button>Send for review</button>
       </div>
       <p class="cb-form-status" data-upload-status role="status"></p>

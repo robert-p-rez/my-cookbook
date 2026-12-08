@@ -455,6 +455,20 @@
       heading.append(titleGroup, deleteSubmission);
       card.append(heading);
 
+      const generation = submission.generation;
+      if (generation?.status === "ready" &&
+          generation.url === `/admin/api/submissions/${encodeURIComponent(submission.id)}/recipe.md`) {
+        const link = makeElement("a", "md-button", "Download Markdown draft");
+        link.href = generation.url;
+        link.download = "recipe.md";
+        const draft = makeElement("p", "", "Markdown draft ready. ");
+        draft.append(link);
+        card.append(draft);
+      } else if (["queued", "processing", "failed"].includes(generation?.status)) {
+        const hint = generation.status === "failed" ? " Review the originals below." : "";
+        card.append(makeElement("p", "", `Markdown draft: ${generation.status}.${hint}`));
+      }
+
       if (submission.source_url) {
         const source = document.createElement("p");
         source.className = "cb-submission-card__source";
