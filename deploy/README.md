@@ -111,3 +111,6 @@ recorded image IDs. A green CI run alone means nothing shipped.
 - A stuck release: if `pending.json` exists, the last cutover did not finish —
   inspect `journalctl -u cookbook-cd.service` before clearing it, and check
   which pins the live containers report.
+- Disk: every release leaves the previous image untagged on the host. It is the
+  rollback target recorded in `previous.json`, so `docker image prune` on that
+  host deletes your way back — run it only once a release has proven itself.
