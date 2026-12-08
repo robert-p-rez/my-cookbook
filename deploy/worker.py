@@ -8,6 +8,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -45,7 +46,8 @@ def github(sha):
     return approval([r for r in data['workflow_runs'] if r.get('path') == WORKFLOW], sha)
 
 
-STATE = Path('/var/lib/cookbook-cd')
+# Overridable only so CI can stage the same contexts the host will build.
+STATE = Path(os.environ.get('COOKBOOK_CD_STATE', '/var/lib/cookbook-cd'))
 STACK = Path('/opt/desktop-services')
 REPO_DIR = STATE / 'repo.git'
 PROJECT = 'desktop-services'
@@ -58,7 +60,12 @@ GIT = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=',
        '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always']
 SITE = ('Dockerfile', '.dockerignore', 'requirements.txt', 'nginx.conf', 'mkdocs.yml',
         'docs', 'hooks', 'overrides')
-API = ('Dockerfile', 'requirements.txt', 'app.py')
+# The upload API is a package now: the image copies every sibling module its
+# app imports, so the exported context has to carry the whole directory. Only
+# the pytest suite stays behind.
+API_ROOT = 'upload_service'
+API_EXCLUDE = ('tests',)
+API = ('Dockerfile', 'requirements.txt', '__init__.py', 'app.py')
 
 
 def require(ok, message):
@@ -102,10 +109,9 @@ def fetch(repo, sha, floors):
 
 def export(repo, sha, tmp):
     """No checkout, archive filters, symlinks, submodules or fetched host scripts."""
-    site, api = tmp / 'site', tmp / 'api'
-    keys = (*SITE, *('upload_service/' + p for p in API))
+    site, api = Path(tmp) / 'site', Path(tmp) / 'api'
     seen = set()
-    for entry in git(repo, 'ls-tree', '-rz', sha, '--', *keys).split(b'\0'):
+    for entry in git(repo, 'ls-tree', '-rz', sha, '--', *SITE, API_ROOT).split(b'\0'):
         if not entry:
             continue
         meta, filename = entry.split(b'\t', 1)
@@ -113,9 +119,11 @@ def export(repo, sha, tmp):
         parts = os.fsdecode(filename).split('/')
         require(mode in ('100644', '100755') and kind == 'blob' and SHA.fullmatch(oid)
                 and all(p not in ('', '.', '..', '.git') for p in parts), 'unsafe build input')
-        if parts[0] == 'upload_service' and len(parts) == 2 and parts[1] in API:
-            dest = api / parts[1]
-            seen.add('/'.join(parts))
+        if parts[0] == API_ROOT:
+            if parts[1] in API_EXCLUDE:
+                continue
+            dest = api.joinpath(*parts[1:])
+            seen.add(parts[1])
         else:
             require(parts[0] in SITE, 'unexpected build input')
             dest = site.joinpath(*parts)
@@ -123,8 +131,17 @@ def export(repo, sha, tmp):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(git(repo, 'cat-file', 'blob', oid))
         dest.chmod(0o755 if mode == '100755' else 0o644)
-    require(seen == set(keys), 'missing expected build inputs')
+    require(seen >= set(SITE) | set(API), 'missing expected build inputs')
     return site, api
+
+
+def stage(repo, sha, dest):
+    """Export both build contexts for one revision. CI and the host share this."""
+    require(bool(SHA.fullmatch(sha or '')), 'stage needs one full commit SHA')
+    dest = Path(dest)
+    require(not dest.exists() or not any(dest.iterdir()), 'stage destination must be empty')
+    dest.mkdir(parents=True, exist_ok=True)
+    return export(Path(repo), sha, dest)
 
 
 def smoke(images, sha):
@@ -391,9 +408,17 @@ def run():
                 shutil.rmtree(scratch, ignore_errors=True)
 
 
-def main():
+def main(argv=None):
+    args = list(sys.argv[1:]) if argv is None else list(argv)
     try:
-        run()
+        if args[:1] == ['--stage']:
+            require(len(args) == 4, 'usage: worker.py --stage <repo> <sha> <dest>')
+            site, api = stage(args[1], args[2], args[3])
+            print(f'site={site}')
+            print(f'api={api}')
+        else:
+            require(not args, f'unknown arguments: {args}')
+            run()
     except Exception as exc:  # message only; Compose/env contents are never logged
         raise SystemExit(f'cookbook-cd: {exc}')
 

@@ -31,9 +31,15 @@ jobs:
           python -m pytest -q upload_service/tests deploy
       - name: Run submission and review UI tests
         run: node --test tests/uploads.test.cjs
+      # The same export the deployment worker uses, so a context that would not
+      # build on the host fails here instead of blocking a release.
+      - name: Stage the build contexts
+        run: |
+          COOKBOOK_CD_STATE="$RUNNER_TEMP/cookbook-cd" \
+            python deploy/worker.py --stage "$GITHUB_WORKSPACE" "$GITHUB_SHA" "$RUNNER_TEMP/contexts"
       - name: Build the strict MkDocs site and upload API
         run: |
-          docker build --build-arg GIT_COMMIT="$GITHUB_SHA" -t cookbook-ci:site .
-          docker build -t cookbook-ci:api upload_service
+          docker build --build-arg GIT_COMMIT="$GITHUB_SHA" -t cookbook-ci:site "$RUNNER_TEMP/contexts/site"
+          docker build -t cookbook-ci:api "$RUNNER_TEMP/contexts/api"
       - name: Smoke-test Nginx and the API together
         run: bash deploy/smoke.sh cookbook-ci:site cookbook-ci:api "$GITHUB_SHA"

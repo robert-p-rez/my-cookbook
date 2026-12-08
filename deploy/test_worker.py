@@ -3,7 +3,9 @@ from contextlib import ExitStack
 import importlib.util
 import json
 import os
+import re
 import shutil
+import sys
 from unittest.mock import patch
 import subprocess
 import tempfile
@@ -46,7 +48,10 @@ class GateTests(unittest.TestCase):
             self.assertEqual({p.name for p in site.iterdir()}, {
                 'Dockerfile', '.dockerignore', 'nginx.conf', 'requirements.txt',
                 'mkdocs.yml', 'hooks', 'docs', 'overrides'})
-            self.assertEqual({p.name for p in api.iterdir()}, {'Dockerfile', 'app.py', 'requirements.txt'})
+            packaged = {Path(p).name for p in subprocess.check_output(
+                [*git, 'ls-tree', '--name-only', '-r', sha, '--', 'upload_service'],
+                text=True).split() if not p.startswith('upload_service/tests/')}
+            self.assertEqual({p.name for p in api.iterdir()}, packaged)
             self.assertEqual((site / 'docs/index.md').read_bytes(),
                              subprocess.check_output([*git, 'show', sha + ':docs/index.md']))
             self.assertFalse(any(p.is_symlink() for p in Path(tmp).rglob('*')))
@@ -326,7 +331,7 @@ class EntrypointTests(unittest.TestCase):
     def test_main_reports_failure_as_nonzero_without_a_traceback(self):
         with patch.object(w, 'run', side_effect=RuntimeError('nope')):
             with self.assertRaises(SystemExit) as caught:
-                w.main()
+                w.main([])
         self.assertEqual(str(caught.exception), 'cookbook-cd: nope')
 
 
@@ -382,3 +387,39 @@ class SmokeTests(unittest.TestCase):
         text = log.read_text()
         self.assertNotIn('stale run', text)
         self.assertIn('network create', text)
+
+
+class ContextTests(unittest.TestCase):
+    """CI and the host must build from the same contexts."""
+
+    def setUp(self):
+        self.sha = subprocess.check_output(
+            ['git', '-C', str(HERE.parent), 'rev-parse', 'HEAD'], text=True).strip()
+        self.ctx = ExitStack()
+        self.addCleanup(self.ctx.close)
+        self.state = Path(self.ctx.enter_context(tempfile.TemporaryDirectory(dir=HERE)))
+
+    def test_every_module_the_app_imports_ships_in_the_api_context(self):
+        app = subprocess.check_output(
+            ['git', '-C', str(HERE.parent), 'show', f'{self.sha}:upload_service/app.py'], text=True)
+        with tempfile.TemporaryDirectory(dir=HERE) as tmp:
+            _, api = w.export(HERE.parent, self.sha, Path(tmp))
+            shipped = {p.name for p in api.iterdir()}
+        sibling = re.findall(r'^from \.(\w+) import', app, re.M)
+        self.assertTrue(sibling, 'app.py no longer imports a sibling module')
+        for name in sibling:
+            self.assertIn(f'{name}.py', shipped)
+        self.assertNotIn('tests', shipped)
+
+    def test_stage_cli_writes_both_contexts(self):
+        self.assertTrue(hasattr(w, 'stage'), 'a staging entry point is not implemented')
+        dest = self.state / 'contexts'
+        result = subprocess.run([sys.executable, str(HERE / 'worker.py'), '--stage',
+                                 str(HERE.parent), self.sha, str(dest)],
+                                capture_output=True, text=True,
+                                env=dict(os.environ, COOKBOOK_CD_STATE=str(self.state)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'site={dest / "site"}', result.stdout)
+        self.assertIn(f'api={dest / "api"}', result.stdout)
+        self.assertTrue((dest / 'api' / 'app.py').is_file())
+        self.assertTrue((dest / 'site' / 'mkdocs.yml').is_file())
