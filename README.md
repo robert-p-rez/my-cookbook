@@ -83,9 +83,8 @@ Compose project `desktop-services` on `perezdev_proxy`, running three services:
 `my-cookbook`, `cookbook-upload-api`, and the `cloudflared` connector that
 serves `cook.perezdev.com`. That stack pins both app images **by digest** with
 `pull_policy: never` and sets the Arcane labels
-`com.getarcaneapp.arcane.updater: 'false'` and `update-check: 'false'`, so
-nothing rebuilds or updates it on its own — it keeps serving the image it was
-last given until someone replaces it by hand. The tunnel is token-based with
+`com.getarcaneapp.arcane.updater: 'false'` and `update-check: 'false'`.
+The cookbook deployment worker replaces these pins, not Arcane. The tunnel is token-based with
 its ingress managed in the Cloudflare dashboard, so there is no local ingress
 file to read.
 
@@ -101,10 +100,15 @@ GIT_COMMIT=$(git rev-parse --short HEAD) \
 `compose.localtest.yml` is gitignored and publishes Nginx on `8789` so a
 browser on the LAN can reach it. Production publishes no host port.
 
-Editing a file here does **not** change the public site. Deploying means
-building a new image and updating the `desktop-services` stack on `10.0.0.6` —
-replace the pinned digest, or point that service back at a build context, then
-recreate it.
+Editing a file locally does **not** change the public site. Push to `hermes`
+to release: GitHub Actions runs the tests, builds the site with strict MkDocs,
+builds the upload API, and exercises both containers together. Pull requests
+into `hermes` run the same checks but cannot deploy. On `10.0.0.6`,
+`cookbook-cd.timer` looks for a successful push run at the current branch tip,
+builds that revision, smoke-tests the two local images before cutover, and
+recreates only the cookbook services. There is no inbound CI connection and no
+production credential in Actions. See `deploy/README.md` for inspecting,
+pausing and recovering a release.
 
 ## Recommended hardening
 
@@ -113,6 +117,14 @@ recreate it.
 - Port `8789` is not one of Cloudflare's default HTTP proxy ports. Use the
   proxy service URL above rather than pointing a proxied DNS record directly to
   `:8789`.
+
+## Automatic recipe Markdown (optional)
+
+Set `OPENROUTER_API_KEY` on **upload-api only** and recreate that service with the new image. With the repository Compose file, use a private, untracked `.env` (mode `0600`); on the deployed stack, configure the service environment there instead. Set a credit limit on a **dedicated OpenRouter key** before enabling this on a public submission form. Every accepted submission can incur charges. `OPENROUTER_MODEL` overrides the default `google/gemini-3.5-flash`; choose a model that understands images and files. No key is needed to submit or use the existing review queue.
+
+With the key configured, sending a new submission is the only user action. The upload API saves the originals, returns its receipt, and processes the submission in the background. Old submissions are **not** automatically sent to an external service when a key is added. The generated file lives at `$UPLOAD_ROOT/<submission-id>/generation/recipe.md` in the private upload volume. Download it from the submission in `/admin/uploads/`; generation doesn't require opening that page. It does **not** commit to Git or publish to the public cookbook.
+
+Jobs survive restarts. Temporary failures retry automatically (up to three attempts); an unreadable or unsupported recipe can fail without producing a file. Originals remain available in the admin queue. Removing a source file invalidates its generated Markdown; deleting a submission or denying its submitter removes the local originals and derivative, not content already sent to an external provider. To stop new conversions, remove the key and recreate the upload API.
 
 ## Recipe submissions
 
