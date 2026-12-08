@@ -1,0 +1,15 @@
+[Unit]
+Description=Periodically run the cookbook outbound-pull deployment worker
+
+[Timer]
+# Poll the public Actions API for the branch HEAD; each tick is a cheap
+# git ls-remote no-op unless a new green push run exists.
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+RandomizedDelaySec=60s
+Persistent=true
+Unit=cookbook-cd.service
+
+[Install]
+WantedBy=timers.target

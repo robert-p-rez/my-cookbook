@@ -1,0 +1,24 @@
+[Unit]
+Description=Cookbook outbound-pull deployment worker
+# Deploys only after GitHub's public Actions API confirms a green push run for
+# the exact HEAD of the branch; no inbound access and no hosted-CI credentials.
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/cookbook-cd/worker.py
+
+# The worker drives a per-revision Docker client and keeps its reviewed state
+# (repo.git, floor, deployed.json) under StateDirectory below /var/lib.
+StateDirectory=cookbook-cd
+StateDirectoryMode=0700
+Environment=DOCKER_CONFIG=/var/lib/cookbook-cd/docker
+
+# Hardening: no home, no fetched tooling, read-only system, private tmp. The
+# only writable trees are /opt/desktop-services (atomic Compose repin) and the
+# StateDirectory. Never widen this to the whole host.
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
