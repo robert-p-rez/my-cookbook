@@ -328,3 +328,57 @@ class EntrypointTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as caught:
                 w.main()
         self.assertEqual(str(caught.exception), 'cookbook-cd: nope')
+
+
+class SmokeTests(unittest.TestCase):
+    """The smoke step owns the only diagnostics an unattended failure leaves."""
+
+    def setUp(self):
+        self.ctx = ExitStack()
+        self.addCleanup(self.ctx.close)
+        self.state = Path(self.ctx.enter_context(tempfile.TemporaryDirectory(dir=HERE)))
+        self.ctx.enter_context(patch.object(w, 'STATE', self.state))
+
+    def test_failure_reports_the_exit_status_and_the_captured_log(self):
+        self.assertTrue(hasattr(w, 'smoke'), 'smoke diagnostics are not implemented')
+        calls = []
+
+        def cmd(*argv, **kw):
+            calls.append((argv, kw))
+            Path(kw['env']['SMOKE_LOG']).write_text('+ docker network create cookbook-smoke-1\n')
+            raise subprocess.CalledProcessError(137, argv)
+
+        with patch.object(w, 'cmd', side_effect=cmd):
+            with self.assertRaises(RuntimeError) as caught:
+                w.smoke(OLD, SHA)
+        message = str(caught.exception)
+        self.assertIn('137', message)
+        self.assertIn('docker network create', message)
+        self.assertEqual(calls[0][0][:3], ('bash', w.SMOKE, OLD['my-cookbook']))
+        self.assertTrue(str(calls[0][1]['env']['SMOKE_LOG']).startswith(str(self.state)))
+
+    def test_extra_environment_is_merged_not_substituted(self):
+        with patch.object(subprocess, 'run') as run:
+            run.return_value.stdout = b''
+            w.cmd('true', env={'SMOKE_LOG': '/tmp/example.log'})
+        env = run.call_args.kwargs['env']
+        self.assertEqual(env['SMOKE_LOG'], '/tmp/example.log')
+        self.assertEqual(env['HOME'], str(w.STATE))
+        self.assertIn('/usr/bin', env['PATH'])
+
+    def test_script_traces_its_steps_into_the_log(self):
+        bindir = self.state / 'bin'
+        bindir.mkdir()
+        stub = bindir / 'docker'
+        stub.write_text('#!/bin/sh\n[ "$1" = network ] && exit 1\nexit 0\n')
+        stub.chmod(0o755)
+        log = self.state / 'smoke.log'
+        log.write_text('stale run\n')
+        env = dict(os.environ, PATH=f'{bindir}:{os.environ["PATH"]}', SMOKE_LOG=str(log))
+        result = subprocess.run(['bash', str(HERE / 'smoke.sh'), 'sha256:' + 'a' * 64,
+                                 'sha256:' + 'b' * 64, '1' * 40],
+                                env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        text = log.read_text()
+        self.assertNotIn('stale run', text)
+        self.assertIn('network create', text)

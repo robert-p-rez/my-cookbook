@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 # Run a candidate pair together. No published ports, host mounts or live data.
+# With SMOKE_LOG set (the deployment worker sets it) every step and every
+# command is traced into that file, because an unattended run has nowhere else
+# to leave evidence — the worker journals only the exit status.
 set -euo pipefail
+if [ -n "${SMOKE_LOG:-}" ]; then
+    : > "$SMOKE_LOG"
+    exec >>"$SMOKE_LOG" 2>&1
+    PS4='+ $(date -u +%H:%M:%S) '
+    set -x
+fi
 site=${1:?site image}
 api=${2:?upload API image}
 revision=${3:?full Git revision}

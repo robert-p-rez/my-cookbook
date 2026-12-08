@@ -51,6 +51,7 @@ REPO_DIR = STATE / 'repo.git'
 PROJECT = 'desktop-services'
 SERVICES = {'my-cookbook': 'my-cookbook', 'upload-api': 'cookbook-upload-api'}
 SMOKE = '/usr/local/lib/cookbook-cd/smoke.sh'
+SMOKE_LOG = 'last-smoke.log'
 URL = f'https://github.com/{REPO}.git'
 REF = f'refs/heads/{BRANCH}'
 GIT = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=',
@@ -65,14 +66,15 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def cmd(*args, cwd=None, timeout=120):
+def cmd(*args, cwd=None, timeout=120, env=None):
     # Never inherit credentials, Docker contexts, Compose overrides or Git helpers.
-    env = dict(PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-               HOME=str(STATE), DOCKER_CONFIG=str(STATE / 'docker'),
-               DOCKER_HOST='unix:///var/run/docker.sock', GIT_CONFIG_NOSYSTEM='1',
-               GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0', LC_ALL='C')
+    base = dict(PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+                HOME=str(STATE), DOCKER_CONFIG=str(STATE / 'docker'),
+                DOCKER_HOST='unix:///var/run/docker.sock', GIT_CONFIG_NOSYSTEM='1',
+                GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0', LC_ALL='C')
+    base.update(env or {})
     # In particular, never journal Compose configuration, inspect/env or response bodies.
-    return subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+    return subprocess.run(args, cwd=cwd, env=base, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           check=True, timeout=timeout).stdout
 
@@ -125,6 +127,18 @@ def export(repo, sha, tmp):
     return site, api
 
 
+def smoke(images, sha):
+    """Run the candidate pair. Its trace is the only evidence a failed run leaves."""
+    log = STATE / SMOKE_LOG
+    try:
+        cmd('bash', SMOKE, images['my-cookbook'], images['upload-api'], sha,
+            env={'SMOKE_LOG': str(log)}, timeout=900)
+    except subprocess.CalledProcessError as exc:
+        trace = log.read_bytes()[-2000:].decode('utf-8', 'replace') if log.exists() else ''
+        raise RuntimeError(f'smoke test failed (exit {exc.returncode}); '
+                           f'tail of {SMOKE_LOG}:\n{trace.rstrip()}') from None
+
+
 def build(repo, sha, tmp):
     site, api = export(repo, sha, tmp)
     pins = {}
@@ -136,7 +150,7 @@ def build(repo, sha, tmp):
         iid = iidfile.read_text().strip()
         require(IMAGE.fullmatch(iid), 'invalid image ID from builder')
         pins[service] = iid
-    cmd('bash', SMOKE, pins['my-cookbook'], pins['upload-api'], sha, timeout=600)
+    smoke(pins, sha)
     return pins
 
 
