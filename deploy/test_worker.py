@@ -286,7 +286,12 @@ class UnitTests(unittest.TestCase):
             self.skipTest('systemd-analyze unavailable')
         result = subprocess.run(['systemd-analyze', 'verify', str(TIMER), str(SERVICE)],
                                 capture_output=True, text=True)
-        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertEqual(result.returncode, 0)
+        # systemd-analyze also reports on unrelated units in its search path, so
+        # only complaints that name our own unit files are ours to answer for.
+        ours = [line for line in result.stderr.splitlines()
+                if TIMER.name in line or SERVICE.name in line]
+        self.assertEqual(ours, [], result.stderr)
 
     def test_service_runs_the_installed_worker_under_state_and_sandbox(self):
         unit = directives(SERVICE)
