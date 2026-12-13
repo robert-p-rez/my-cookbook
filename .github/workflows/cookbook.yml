@@ -29,8 +29,13 @@ jobs:
         run: |
           python -m pip install -r upload_service/requirements.txt pytest httpx
           python -m pytest -q upload_service/tests deploy
-      - name: Run submission and review UI tests
+      - name: Run review UI tests
         run: node --test tests/uploads.test.cjs
+      - name: Submit recipes through the built site in Chromium
+        run: |
+          python -m pip install -r requirements.txt -r tests/browser/requirements.txt
+          python -m playwright install --with-deps --only-shell chromium
+          python -m pytest -q tests/browser --browser chromium
       # The same export the deployment worker uses, so a context that would not
       # build on the host fails here instead of blocking a release.
       - name: Stage the build contexts

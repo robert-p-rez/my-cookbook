@@ -1,0 +1,2 @@
+# Dev/CI only; never installed in the site or the upload API image.
+pytest-playwright>=0.7,<1

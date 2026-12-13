@@ -1,5 +1,5 @@
-import json
 import base64
+import json
 import os
 import time
 from io import BytesIO
@@ -28,21 +28,29 @@ def test_second_picker_visit_adds_pages_in_order(page, cookbook):
 
 
 def send(page):
-    with page.expect_response(lambda r: r.url.endswith("/api/submissions") and r.request.method == "POST") as sent:
+    with page.expect_response(
+        lambda r: r.url.endswith("/api/submissions") and r.request.method == "POST"
+    ) as sent:
         page.get_by_role("button", name="Send for review").click()
     response = sent.value
     assert response.status == 201, response.text()
-    expect(page.locator("[data-upload-status]")).to_have_attribute("data-kind", "success")
+    expect(page.locator("[data-upload-status]")).to_have_attribute(
+        "data-kind", "success"
+    )
     return response.json()
 
 
 def test_unsupported_phone_photo_is_flagged_without_losing_other_pages(page, cookbook):
-    page.locator("[data-file-input]").set_input_files([
-        attachment("IMG_0001.HEIC", b"heic example", "image/heic"),
-        # Some mobile file providers supply neither an extension nor a MIME type.
-        attachment("scan", image_bytes(), "application/octet-stream"),
-    ])
-    expect(page.locator("[data-file-feedback]")).to_contain_text("IMG_0001.HEIC", timeout=1500)
+    page.locator("[data-file-input]").set_input_files(
+        [
+            attachment("IMG_0001.HEIC", b"heic example", "image/heic"),
+            # Some mobile file providers supply neither an extension nor a MIME type.
+            attachment("scan", image_bytes(), "application/octet-stream"),
+        ]
+    )
+    expect(page.locator("[data-file-feedback]")).to_contain_text(
+        "IMG_0001.HEIC", timeout=1500
+    )
     expect(page.locator("[data-file-feedback]")).to_contain_text("JPEG")
     expect(page.locator("[data-selected-files] li")).to_have_count(1)
     page.get_by_label("Recipe name").fill("Rye bread")
@@ -51,11 +59,15 @@ def test_unsupported_phone_photo_is_flagged_without_losing_other_pages(page, coo
 
 def test_empty_file_is_reported_at_pick_time_and_good_pages_are_kept(page, cookbook):
     picker = page.locator("[data-file-input]")
-    picker.set_input_files([
-        attachment("blank.pdf", b"", "application/pdf"),
-        attachment("recipe.pdf", pdf_bytes(), "application/pdf"),
-    ])
-    expect(page.locator("[data-file-feedback]")).to_contain_text("blank.pdf is empty", timeout=1500)
+    picker.set_input_files(
+        [
+            attachment("blank.pdf", b"", "application/pdf"),
+            attachment("recipe.pdf", pdf_bytes(), "application/pdf"),
+        ]
+    )
+    expect(page.locator("[data-file-feedback]")).to_contain_text(
+        "blank.pdf is empty", timeout=1500
+    )
     expect(page.locator("[data-selected-files] li")).to_have_count(1)
     page.get_by_label("Recipe name").fill("Apple pie")
     assert [f["original_name"] for f in send(page)["files"]] == ["recipe.pdf"]
@@ -63,7 +75,8 @@ def test_empty_file_is_reported_at_pick_time_and_good_pages_are_kept(page, cookb
 
 
 def transfer_file(page, event, name, data, mime):
-    return page.locator(".cb-file-picker").evaluate("""(el, [type, name, bytes, mime]) => {
+    return page.locator(".cb-file-picker").evaluate(
+        """(el, [type, name, bytes, mime]) => {
       const bag = new DataTransfer();
       bag.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], name, {type: mime}));
       const options = {bubbles: true, cancelable: true};
@@ -73,22 +86,31 @@ def transfer_file(page, event, name, data, mime):
       if (type === 'paste' && !e.clipboardData.files.length) e.clipboardData.items.add(bag.files[0]);
       el.dispatchEvent(e);
       return e.defaultPrevented;
-    }""", [event, name, base64.b64encode(data).decode(), mime])
+    }""",
+        [event, name, base64.b64encode(data).decode(), mime],
+    )
 
 
 def test_dropping_a_pdf_appends_it_to_a_picked_photo(page, cookbook):
     page.get_by_label("Recipe name").fill("Pear cake")
-    page.locator("[data-file-input]").set_input_files(attachment("photo.jpg", image_bytes(), "image/jpeg"))
-    assert transfer_file(page, "drop", "instructions.pdf", pdf_bytes(), "application/pdf"), "file drop navigates away"
+    page.locator("[data-file-input]").set_input_files(
+        attachment("photo.jpg", image_bytes(), "image/jpeg")
+    )
+    assert transfer_file(
+        page, "drop", "instructions.pdf", pdf_bytes(), "application/pdf"
+    ), "file drop navigates away"
     receipt = send(page)
     assert [(f["original_name"], f["kind"]) for f in receipt["files"]] == [
-        ("photo.jpg", "image"), ("instructions.pdf", "document"),
+        ("photo.jpg", "image"),
+        ("instructions.pdf", "document"),
     ]
 
 
 def test_paste_accepts_a_clipboard_image_and_leaves_text_paste_alone(page, cookbook):
     page.get_by_label("Recipe name").fill("Pear cake")
-    assert transfer_file(page, "paste", "clipping.jpg", image_bytes(), "image/jpeg"), "clipboard image not handled"
+    assert transfer_file(page, "paste", "clipping.jpg", image_bytes(), "image/jpeg"), (
+        "clipboard image not handled"
+    )
     assert page.get_by_label("Notes for the reviewer").evaluate("""el => {
       const data = new DataTransfer();
       data.setData('text/plain', 'Leave to cool');
@@ -101,7 +123,8 @@ def test_paste_accepts_a_clipboard_image_and_leaves_text_paste_alone(page, cookb
 
 def pick_sizes(page, entries):
     # Use real File objects; repeated Blob parts avoid transfer of megabytes over CDP.
-    page.locator("[data-file-input]").evaluate("""(el, entries) => {
+    page.locator("[data-file-input]").evaluate(
+        """(el, entries) => {
       const bag = new DataTransfer();
       const mib = new Blob([new Uint8Array(1024 * 1024)]);
       for (const [name, megs, extra] of entries) {
@@ -111,7 +134,9 @@ def pick_sizes(page, entries):
       }
       el.files = bag.files;
       el.dispatchEvent(new Event('change', {bubbles: true}));
-    }""", entries)
+    }""",
+        entries,
+    )
 
 
 def test_size_boundaries_are_checked_before_upload(page, cookbook):
@@ -122,8 +147,15 @@ def test_size_boundaries_are_checked_before_upload(page, cookbook):
     pick_sizes(page, [["too-big.pdf", 25, True]])
     expect(feedback).to_contain_text("25 MB PDF")
     expect(rows).to_have_count(0)
-    pick_sizes(page, [["a.pdf", 25, False], ["b.pdf", 25, False],
-                      ["c.pdf", 25, False], ["d.jpg", 15, False]])
+    pick_sizes(
+        page,
+        [
+            ["a.pdf", 25, False],
+            ["b.pdf", 25, False],
+            ["c.pdf", 25, False],
+            ["d.jpg", 15, False],
+        ],
+    )
     expect(rows).to_have_count(4)
     expect(feedback).to_be_empty()
     pick_sizes(page, [["one-more.jpg", 0, True]])
@@ -144,7 +176,9 @@ def test_twentieth_file_is_kept_and_can_be_replaced(page, cookbook):
     expect(rows.last).to_contain_text("replacement.jpg")
 
 
-def test_throttled_file_upload_shows_bytes_moving_before_success(page, cookbook, browser_name):
+def test_throttled_file_upload_shows_bytes_moving_before_success(
+    page, cookbook, browser_name
+):
     if browser_name != "chromium":
         pytest.skip("CDP bandwidth shaping requires Chromium")
     output = BytesIO()
@@ -155,18 +189,29 @@ def test_throttled_file_upload_shows_bytes_moving_before_success(page, cookbook,
     page.get_by_label("Recipe name").fill("Slow link")
     cdp = page.context.new_cdp_session(page)
     cdp.send("Network.enable")
-    cdp.send("Network.emulateNetworkConditions", {
-        "offline": False, "latency": 30, "downloadThroughput": -1, "uploadThroughput": 100_000,
-    })
+    cdp.send(
+        "Network.emulateNetworkConditions",
+        {
+            "offline": False,
+            "latency": 30,
+            "downloadThroughput": -1,
+            "uploadThroughput": 100_000,
+        },
+    )
     page.get_by_role("button", name="Send for review").click()
     progress = page.get_by_role("progressbar", name="Recipe upload")
     expect(progress).to_be_visible(timeout=1500)
-    page.wait_for_function("""() => { const p = document.querySelector('[data-upload-progress]');
-      return !p.hidden && p.value > 0 && p.value < p.max; }""", timeout=8000)
-    expect(page.locator("[data-upload-status]")).to_have_attribute("data-kind", "success", timeout=15000)
+    page.wait_for_function(
+        """() => { const p = document.querySelector('[data-upload-progress]');
+      return !p.hidden && p.value > 0 && p.value < p.max; }""",
+        timeout=8000,
+    )
+    expect(page.locator("[data-upload-status]")).to_have_attribute(
+        "data-kind", "success", timeout=15000
+    )
     expect(progress).to_have_count(0)
-    manifest, = cookbook.glob("*/manifest.json")
-    stored, = json.loads(manifest.read_text())["files"]
+    (manifest,) = cookbook.glob("*/manifest.json")
+    (stored,) = json.loads(manifest.read_text())["files"]
     assert (manifest.parent / stored["filename"]).read_bytes() == data
 
 
@@ -174,10 +219,12 @@ def test_rejected_image_can_be_replaced_without_reentering_notes(page, cookbook)
     page.get_by_label("Recipe name").fill("Pancakes")
     page.get_by_label("Notes for the reviewer").fill("Keep the pan hot")
     picker = page.locator("[data-file-input]")
-    picker.set_input_files([
-        attachment("front.jpg", image_bytes(), "image/jpeg"),
-        attachment("broken.jpg", b"not an image", "image/jpeg"),
-    ])
+    picker.set_input_files(
+        [
+            attachment("front.jpg", image_bytes(), "image/jpeg"),
+            attachment("broken.jpg", b"not an image", "image/jpeg"),
+        ]
+    )
     with page.expect_response("**/api/submissions") as rejected:
         page.get_by_role("button", name="Send for review").click()
     assert rejected.value.status == 415
@@ -192,11 +239,20 @@ def test_rejected_image_can_be_replaced_without_reentering_notes(page, cookbook)
 
 
 def test_unrecognized_success_response_never_discards_an_entry(page, cookbook):
-    page.route("**/api/submissions", lambda route: route.fulfill(status=200, content_type="text/html", body="<h1>Sign in again</h1>"))
+    page.route(
+        "**/api/submissions",
+        lambda route: route.fulfill(
+            status=200, content_type="text/html", body="<h1>Sign in again</h1>"
+        ),
+    )
     page.get_by_label("Recipe name").fill("Custard")
-    page.locator("[data-file-input]").set_input_files(attachment("card.pdf", pdf_bytes(), "application/pdf"))
+    page.locator("[data-file-input]").set_input_files(
+        attachment("card.pdf", pdf_bytes(), "application/pdf")
+    )
     page.get_by_role("button", name="Send for review").click()
-    expect(page.locator("[data-upload-status]")).to_contain_text("No confirmation received")
+    expect(page.locator("[data-upload-status]")).to_contain_text(
+        "No confirmation received"
+    )
     expect(page.get_by_label("Recipe name")).to_have_value("Custard")
     expect(page.get_by_role("button", name="Remove card.pdf")).to_be_enabled()
     assert not list(cookbook.glob("*/manifest.json"))
@@ -207,7 +263,9 @@ def test_pending_send_cannot_lose_edits_or_queue_a_second_post(page, cookbook):
     page.route("**/api/submissions", lambda route: captured.append(route))
     page.get_by_label("Recipe name").fill("Biscuits")
     page.get_by_label("Notes for the reviewer").fill("Use cold butter")
-    page.locator("[data-file-input]").set_input_files(attachment("front.jpg", image_bytes(), "image/jpeg"))
+    page.locator("[data-file-input]").set_input_files(
+        attachment("front.jpg", image_bytes(), "image/jpeg")
+    )
     with page.expect_request("**/api/submissions"):
         page.get_by_role("button", name="Send for review").click()
     expect(page.get_by_label("Recipe name")).to_be_disabled(timeout=1500)
@@ -228,15 +286,27 @@ def test_pending_send_cannot_lose_edits_or_queue_a_second_post(page, cookbook):
     assert len(list(cookbook.glob("*/manifest.json"))) == 1
 
 
-@pytest.mark.parametrize("cookbook", [{"submissions_per_window": 1,
-                                       "rate_limit_window_seconds": int(os.getenv("COOKBOOK_TEST_RATE_WINDOW", "3"))}], indirect=True)
+@pytest.mark.parametrize(
+    "cookbook",
+    [
+        {
+            "submissions_per_window": 1,
+            "rate_limit_window_seconds": int(
+                os.getenv("COOKBOOK_TEST_RATE_WINDOW", "3")
+            ),
+        }
+    ],
+    indirect=True,
+)
 def test_retry_after_rate_limit_keeps_the_recipe_in_the_same_tab(page, cookbook):
     page.get_by_label("Recipe name").fill("First recipe")
     page.get_by_label("Recipe link").fill("https://example.org/first")
     send(page)
     page.get_by_label("Recipe name").fill("Recipe worth keeping")
     page.get_by_label("Notes for the reviewer").fill("Fold gently")
-    page.locator("[data-file-input]").set_input_files(attachment("card.jpg", image_bytes(), "image/jpeg"))
+    page.locator("[data-file-input]").set_input_files(
+        attachment("card.jpg", image_bytes(), "image/jpeg")
+    )
     with page.expect_response("**/api/submissions") as blocked:
         page.get_by_role("button", name="Send for review").click()
     assert blocked.value.status == 429
@@ -261,7 +331,9 @@ def test_phone_shows_both_ways_to_start_and_has_touch_sized_controls(page, cookb
     assert picker["y"] + picker["height"] <= 844, "one way to start was below the fold"
     page.set_viewport_size({"width": 320, "height": 568})
     name = "handwritten-" * 10 + "recipe.pdf"
-    page.locator("[data-file-input]").set_input_files(attachment(name, pdf_bytes(), "application/pdf"))
+    page.locator("[data-file-input]").set_input_files(
+        attachment(name, pdf_bytes(), "application/pdf")
+    )
     target = page.get_by_role("button", name=f"Remove {name}")
     assert target.bounding_box()["height"] >= 44
     assert page.evaluate("document.documentElement.scrollWidth") <= 320
@@ -272,10 +344,12 @@ def test_phone_shows_both_ways_to_start_and_has_touch_sized_controls(page, cookb
 def test_correct_a_selection_without_starting_over(page, cookbook):
     page.get_by_label("Recipe name").fill("Hot cross buns")
     picker = page.locator("[data-file-input]")
-    picker.set_input_files([
-        attachment("wrong.jpg", image_bytes(), "image/jpeg"),
-        attachment("keep.jpg", image_bytes("blue"), "image/jpeg"),
-    ])
+    picker.set_input_files(
+        [
+            attachment("wrong.jpg", image_bytes(), "image/jpeg"),
+            attachment("keep.jpg", image_bytes("blue"), "image/jpeg"),
+        ]
+    )
     remove = page.get_by_role("button", name="Remove wrong.jpg", exact=True)
     expect(remove).to_be_visible(timeout=1500)
     remove.focus()
@@ -287,7 +361,9 @@ def test_correct_a_selection_without_starting_over(page, cookbook):
 def test_link_suggests_an_editable_name_without_copying_tracking_data(page, cookbook):
     source = page.get_by_label("Recipe link")
     title = page.get_by_label("Recipe name")
-    source.fill("https://example.org/recipes/cr%C3%A8me-br%C3%BBl%C3%A9e/?ref=private#method")
+    source.fill(
+        "https://example.org/recipes/cr%C3%A8me-br%C3%BBl%C3%A9e/?ref=private#method"
+    )
     expect(title).to_have_value("Crème brûlée", timeout=1500)
     source.fill("https://example.org/potato-soup.html")
     expect(title).to_have_value("Potato soup")
@@ -309,15 +385,21 @@ def test_link_suggests_an_editable_name_without_copying_tracking_data(page, cook
 def test_basic_file_form_posts_privately_when_javascript_is_unavailable(page, cookbook):
     page.get_by_label("Recipe name").fill("Family cornbread")
     page.get_by_label("Notes for the reviewer").fill("Handwritten note")
-    page.locator("[data-file-input]").set_input_files(attachment("card.pdf", pdf_bytes(), "application/pdf"))
+    page.locator("[data-file-input]").set_input_files(
+        attachment("card.pdf", pdf_bytes(), "application/pdf")
+    )
     with page.expect_navigation() as nav:
         page.get_by_role("button", name="Send for review").click()
-    assert nav.value.request.method == "POST", "the fallback exposed form fields in the URL"
+    assert nav.value.request.method == "POST", (
+        "the fallback exposed form fields in the URL"
+    )
     assert page.url.endswith("/api/submissions")
     assert nav.value.status == 201
-    manifest, = cookbook.glob("*/manifest.json")
+    (manifest,) = cookbook.glob("*/manifest.json")
     stored = json.loads(manifest.read_text())
-    assert stored["title"] == "Family cornbread" and stored["notes"] == "Handwritten note"
+    assert (
+        stored["title"] == "Family cornbread" and stored["notes"] == "Handwritten note"
+    )
     assert [f["original_name"] for f in stored["files"]] == ["card.pdf"]
 
 

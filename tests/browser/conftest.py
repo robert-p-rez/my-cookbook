@@ -1,15 +1,15 @@
 """Exercise the built submission page and real API, with no live services or data."""
 
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
-from starlette.staticfiles import StaticFiles
 import uvicorn
+from starlette.staticfiles import StaticFiles
 
 from upload_service.app import Settings, create_app
 
@@ -20,7 +20,8 @@ def site(tmp_path_factory):
     repo = Path(__file__).resolve().parents[2]
     subprocess.run(
         [sys.executable, "-m", "mkdocs", "build", "--strict", "-d", str(destination)],
-        cwd=repo, check=True,
+        cwd=repo,
+        check=True,
     )
     return destination
 
@@ -32,10 +33,18 @@ def cookbook(page, site, tmp_path, request):
         sock.bind(("127.0.0.1", 0))
         base = f"http://127.0.0.1:{sock.getsockname()[1]}"
         uploads = tmp_path / "uploads"
-        app = create_app(Settings(upload_root=uploads, allowed_origins=(base,), **getattr(request, "param", {})))
+        app = create_app(
+            Settings(
+                upload_root=uploads,
+                allowed_origins=(base,),
+                **getattr(request, "param", {}),
+            )
+        )
         app.mount("/", StaticFiles(directory=site, html=True))
         server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
-        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread = threading.Thread(
+            target=server.run, kwargs={"sockets": [sock]}, daemon=True
+        )
         thread.start()
         try:
             deadline = time.monotonic() + 5
@@ -44,7 +53,14 @@ def cookbook(page, site, tmp_path, request):
                     pytest.fail("local cookbook did not start")
                 time.sleep(0.02)
             # The theme can request remote fonts. These fixtures need no network.
-            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base + "/") else route.abort())
+            page.route(
+                "**/*",
+                lambda route: (
+                    route.continue_()
+                    if route.request.url.startswith(base + "/")
+                    else route.abort()
+                ),
+            )
             page.goto(base + "/submit/")
             yield uploads
         finally:

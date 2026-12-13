@@ -17,11 +17,34 @@ Then open `http://localhost:8789`.
 
 ```bash
 python -m pytest upload_service/tests deploy   # upload API, queue worker, deploy worker
-node --test tests/uploads.test.cjs             # submit and review UI
+node --test tests/uploads.test.cjs             # review UI
 ```
 
 The test environment needs `pytest`, `httpx`, and `upload_service/requirements.txt`;
-the UI tests need only Node. No test reaches a provider API or holds a key.
+the Node tests have no package dependencies. No test reaches a provider API or holds a key.
+
+The browser suite builds the strict MkDocs site, opens it against a temporary
+loopback API, submits real files, and checks the stored manifests. CI runs
+Chromium; to include Firefox and WebKit locally:
+
+```bash
+python -m pip install -r requirements.txt -r upload_service/requirements.txt -r tests/browser/requirements.txt httpx
+python -m playwright install --with-deps chromium firefox webkit
+python -m pytest -q tests/browser --browser chromium --browser firefox --browser webkit
+```
+
+Only Chromium runs the bandwidth-shaped test. To exercise the full ten-minute
+retry window with the form left open, run `COOKBOOK_TEST_RATE_WINDOW=600 python -m pytest -q tests/browser -k retry_after_rate`.
+
+## Sending a recipe
+
+Paste a recipe link, choose pages in several batches, drop files on the picker,
+or paste a screenshot while focused in the form. A readable link can fill in
+the recipe name; you can edit it. Check the listed pages and remove any you
+don’t want. Nothing is sent until you choose **Send for review**. The progress
+bar tracks transfer, not approval. Wait for the receipt before closing the tab.
+If the server refuses the upload, you can correct it in the same tab without
+reselecting the other pages. Reloading the page discards the selection.
 
 ## Production container
 
