@@ -166,6 +166,8 @@ def test_repeat_submissions_are_rate_limited(tmp_path) -> None:
     blocked = submit(client, "Third")
     assert blocked.status_code == 429
     assert "Too many submissions" in blocked.json()["detail"]
+    assert 1 <= int(blocked.headers["Retry-After"]) <= 600
+    assert "minute" in blocked.json()["detail"]
 
 
 # --- what a submission may carry ------------------------------------------

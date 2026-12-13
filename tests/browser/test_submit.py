@@ -1,6 +1,9 @@
 import json
 import base64
+import os
+import time
 
+import pytest
 from playwright.sync_api import expect
 
 from upload_service.tests.test_app import image_bytes, pdf_bytes
@@ -150,6 +153,30 @@ def test_pending_send_cannot_lose_edits_or_queue_a_second_post(page, cookbook):
     receipt = send(page)
     assert [f["original_name"] for f in receipt["files"]] == ["front.jpg"]
     assert len(list(cookbook.glob("*/manifest.json"))) == 1
+
+
+@pytest.mark.parametrize("cookbook", [{"submissions_per_window": 1,
+                                       "rate_limit_window_seconds": int(os.getenv("COOKBOOK_TEST_RATE_WINDOW", "3"))}], indirect=True)
+def test_retry_after_rate_limit_keeps_the_recipe_in_the_same_tab(page, cookbook):
+    page.get_by_label("Recipe name").fill("First recipe")
+    page.get_by_label("Recipe link").fill("https://example.org/first")
+    send(page)
+    page.get_by_label("Recipe name").fill("Recipe worth keeping")
+    page.get_by_label("Notes for the reviewer").fill("Fold gently")
+    page.locator("[data-file-input]").set_input_files(attachment("card.jpg", image_bytes(), "image/jpeg"))
+    with page.expect_response("**/api/submissions") as blocked:
+        page.get_by_role("button", name="Send for review").click()
+    assert blocked.value.status == 429
+    wait = int(blocked.value.headers["retry-after"])
+    assert wait > 0
+    expect(page.locator("[data-upload-status]")).to_contain_text("Try again in")
+    time.sleep(wait)  # Exercise the actual cooldown, no clock or response mocks.
+    expect(page.get_by_label("Notes for the reviewer")).to_have_value("Fold gently")
+    receipt = send(page)
+    stored = json.loads((cookbook / receipt["id"] / "manifest.json").read_text())
+    assert (stored["title"], stored["notes"]) == ("Recipe worth keeping", "Fold gently")
+    assert [f["original_name"] for f in stored["files"]] == ["card.jpg"]
+    assert len(list(cookbook.glob("*/manifest.json"))) == 2
 
 
 def test_correct_a_selection_without_starting_over(page, cookbook):

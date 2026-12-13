@@ -44,6 +44,7 @@ rather than trusted.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -149,7 +150,7 @@ class AccessIdentity:
 
 @dataclass
 class RateLimiter:
-    """Fixed-window counter, held in memory.
+    """Sliding-window counter, held in memory.
 
     A public write endpoint that stores files needs a ceiling; this is the
     cheapest one that needs no extra infrastructure. ``limit <= 0`` disables it.
@@ -159,21 +160,22 @@ class RateLimiter:
     window_seconds: int
     _events: dict[str, list[float]] = field(default_factory=dict)
 
-    def allow(self, key: str, now: float | None = None) -> bool:
+    def acquire(self, key: str, now: float | None = None) -> int:
+        """Reserve one submission; return zero on success or seconds to wait."""
         if self.limit <= 0:
-            return True
+            return 0
         moment = time.monotonic() if now is None else now
         cutoff = moment - self.window_seconds
 
         events = [stamp for stamp in self._events.get(key, []) if stamp > cutoff]
         if len(events) >= self.limit:
             self._events[key] = events
-            return False
+            return math.ceil(events[0] + self.window_seconds - moment)
 
         events.append(moment)
         self._events[key] = events
         self._prune(cutoff)
-        return True
+        return 0
 
     def _prune(self, cutoff: float) -> None:
         self._events = {
@@ -697,10 +699,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         refusal = refusal_for(caller)
         if refusal:
             raise HTTPException(status_code=403, detail=refusal)
-        if not limiter.allow(client_key(request)):
+        retry_after = limiter.acquire(client_key(request))
+        if retry_after:
+            amount, unit = (math.ceil(retry_after / 60), "minute") if retry_after >= 60 else (retry_after, "second")
+            wait = f"{amount} {unit}{'s' if amount != 1 else ''}"
             raise HTTPException(
                 status_code=429,
-                detail="Too many submissions from this connection. Try again later.",
+                detail=f"Too many submissions from this connection. Try again in {wait}.",
+                headers={"Retry-After": str(retry_after)},
             )
 
         uploads = list(files or [])

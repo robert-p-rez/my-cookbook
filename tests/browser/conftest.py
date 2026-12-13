@@ -26,13 +26,13 @@ def site(tmp_path_factory):
 
 
 @pytest.fixture
-def cookbook(page, site, tmp_path):
+def cookbook(page, site, tmp_path, request):
     # Keep the socket open from allocation through startup (no free-port race).
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         base = f"http://127.0.0.1:{sock.getsockname()[1]}"
         uploads = tmp_path / "uploads"
-        app = create_app(Settings(upload_root=uploads, allowed_origins=(base,)))
+        app = create_app(Settings(upload_root=uploads, allowed_origins=(base,), **getattr(request, "param", {})))
         app.mount("/", StaticFiles(directory=site, html=True))
         server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
