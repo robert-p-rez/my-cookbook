@@ -1,4 +1,5 @@
 import json
+import base64
 
 from playwright.sync_api import expect
 
@@ -41,6 +42,43 @@ def test_empty_file_is_reported_at_pick_time_and_good_pages_are_kept(page, cookb
     page.get_by_label("Recipe name").fill("Apple pie")
     assert [f["original_name"] for f in send(page)["files"]] == ["recipe.pdf"]
     expect(page.locator("[data-file-feedback]")).to_be_empty()
+
+
+def transfer_file(page, event, name, data, mime):
+    return page.locator(".cb-file-picker").evaluate("""(el, [type, name, bytes, mime]) => {
+      const bag = new DataTransfer();
+      bag.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], name, {type: mime}));
+      const options = {bubbles: true, cancelable: true};
+      const e = type === 'drop' ? new DragEvent(type, {...options, dataTransfer: bag})
+        : new ClipboardEvent(type, {...options, clipboardData: bag});
+      // Firefox constructs its own empty DataTransfer for scripted paste.
+      if (type === 'paste' && !e.clipboardData.files.length) e.clipboardData.items.add(bag.files[0]);
+      el.dispatchEvent(e);
+      return e.defaultPrevented;
+    }""", [event, name, base64.b64encode(data).decode(), mime])
+
+
+def test_dropping_a_pdf_appends_it_to_a_picked_photo(page, cookbook):
+    page.get_by_label("Recipe name").fill("Pear cake")
+    page.locator("[data-file-input]").set_input_files(attachment("photo.jpg", image_bytes(), "image/jpeg"))
+    assert transfer_file(page, "drop", "instructions.pdf", pdf_bytes(), "application/pdf"), "file drop navigates away"
+    receipt = send(page)
+    assert [(f["original_name"], f["kind"]) for f in receipt["files"]] == [
+        ("photo.jpg", "image"), ("instructions.pdf", "document"),
+    ]
+
+
+def test_paste_accepts_a_clipboard_image_and_leaves_text_paste_alone(page, cookbook):
+    page.get_by_label("Recipe name").fill("Pear cake")
+    assert transfer_file(page, "paste", "clipping.jpg", image_bytes(), "image/jpeg"), "clipboard image not handled"
+    assert page.get_by_label("Notes for the reviewer").evaluate("""el => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'Leave to cool');
+      const event = new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: data});
+      event.clipboardData.setData('text/plain', 'Leave to cool');
+      return el.dispatchEvent(event);
+    }"""), "plain text paste was intercepted"
+    assert [f["original_name"] for f in send(page)["files"]] == ["clipping.jpg"]
 
 
 def pick_sizes(page, entries):

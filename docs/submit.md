@@ -43,13 +43,13 @@ Your submission goes into a private review queue. Nothing is published to the co
       <input id="recipe-source" name="source_url" type="url" maxlength="500" placeholder="https://www.budgetbytes.com/french-onion-chicken/" data-source-input>
       <p class="cb-field-hint">Found it online? Paste the address instead of downloading anything.</p>
 
-      <label class="cb-file-picker" for="recipe-files">
+      <label class="cb-file-picker" for="recipe-files" data-file-picker>
         <span class="cb-file-picker__icon" aria-hidden="true">＋</span>
-        <strong>Add photos or PDFs</strong>
+        <strong>Choose or drop photos and PDFs</strong>
         <span>JPEG, PNG, WebP, or PDF · up to 20 files · 15 MB per photo · 25 MB per PDF · 90 MB total</span>
       </label>
       <input class="cb-visually-hidden" id="recipe-files" name="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple data-file-input>
-      <p class="cb-field-hint">Add pages together or one at a time. They’ll be sent in the order shown.</p>
+      <p class="cb-field-hint">Add pages together or one at a time, or paste a screenshot while a field is selected. Pages are sent in the order shown.</p>
       <div class="cb-selected-files" data-selected-files aria-live="polite"></div>
       <p class="cb-form-status" data-file-feedback role="status"></p>
 

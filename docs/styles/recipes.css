@@ -787,7 +787,8 @@
   transition: background 160ms ease, border-color 160ms ease;
 }
 
-.cb-file-picker:hover {
+.cb-file-picker:hover,
+.cb-file-picker.is-dragging {
   background: var(--cb-cream-hover);
   border-color: var(--cb-coral);
 }

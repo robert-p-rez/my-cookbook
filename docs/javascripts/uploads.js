@@ -135,6 +135,31 @@
       addFiles(fileInput.files);
       fileInput.value = "";
     });
+    const picker = root.querySelector("[data-file-picker]");
+    picker.addEventListener("dragover", (event) => {
+      if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+      event.preventDefault();
+      picker.classList.add("is-dragging");
+      event.dataTransfer.dropEffect = "copy";
+    });
+    picker.addEventListener("dragleave", (event) => {
+      if (!picker.contains(event.relatedTarget)) picker.classList.remove("is-dragging");
+    });
+    picker.addEventListener("drop", (event) => {
+      picker.classList.remove("is-dragging");
+      if (!event.dataTransfer.files.length) return;
+      event.preventDefault();
+      addFiles(event.dataTransfer.files);
+    });
+    uploadForm.addEventListener("paste", (event) => {
+      const data = event.clipboardData;
+      if (!data?.files.length) return;
+      // Rich clipboard contents often include text as well as an image. In a
+      // text field, preserve the ordinary paste the visitor requested.
+      if (event.target.matches("textarea, input:not([type=file])") && data.getData("text/plain")) return;
+      event.preventDefault();
+      addFiles(data.files);
+    });
     if (sourceInput) {
       sourceInput.addEventListener("input", () => setStatus(uploadStatus, ""));
     }
