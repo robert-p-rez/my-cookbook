@@ -30,6 +30,64 @@ def send(page):
     return response.json()
 
 
+def test_empty_file_is_reported_at_pick_time_and_good_pages_are_kept(page, cookbook):
+    picker = page.locator("[data-file-input]")
+    picker.set_input_files([
+        attachment("blank.pdf", b"", "application/pdf"),
+        attachment("recipe.pdf", pdf_bytes(), "application/pdf"),
+    ])
+    expect(page.locator("[data-file-feedback]")).to_contain_text("blank.pdf is empty", timeout=1500)
+    expect(page.locator("[data-selected-files] li")).to_have_count(1)
+    page.get_by_label("Recipe name").fill("Apple pie")
+    assert [f["original_name"] for f in send(page)["files"]] == ["recipe.pdf"]
+    expect(page.locator("[data-file-feedback]")).to_be_empty()
+
+
+def pick_sizes(page, entries):
+    # Use real File objects; repeated Blob parts avoid transfer of megabytes over CDP.
+    page.locator("[data-file-input]").evaluate("""(el, entries) => {
+      const bag = new DataTransfer();
+      const mib = new Blob([new Uint8Array(1024 * 1024)]);
+      for (const [name, megs, extra] of entries) {
+        const parts = Array(megs).fill(mib);
+        if (extra) parts.push('x');
+        bag.items.add(new File(parts, name));
+      }
+      el.files = bag.files;
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+    }""", entries)
+
+
+def test_size_boundaries_are_checked_before_upload(page, cookbook):
+    feedback = page.locator("[data-file-feedback]")
+    rows = page.locator("[data-selected-files] li")
+    pick_sizes(page, [["too-big.jpg", 15, True]])
+    expect(feedback).to_contain_text("15 MB photo")
+    pick_sizes(page, [["too-big.pdf", 25, True]])
+    expect(feedback).to_contain_text("25 MB PDF")
+    expect(rows).to_have_count(0)
+    pick_sizes(page, [["a.pdf", 25, False], ["b.pdf", 25, False],
+                      ["c.pdf", 25, False], ["d.jpg", 15, False]])
+    expect(rows).to_have_count(4)
+    expect(feedback).to_be_empty()
+    pick_sizes(page, [["one-more.jpg", 0, True]])
+    expect(feedback).to_contain_text("exceed the 90 MB total")
+    expect(rows).to_have_count(4)
+    assert not list(cookbook.glob("*/manifest.json"))
+
+
+def test_twentieth_file_is_kept_and_can_be_replaced(page, cookbook):
+    pick_sizes(page, [[f"page-{n}.jpg", 0, True] for n in range(21)])
+    rows = page.locator("[data-selected-files] li")
+    expect(rows).to_have_count(20)
+    expect(rows.last).to_contain_text("page-19.jpg")
+    expect(page.locator("[data-file-feedback]")).to_contain_text("limit is 20 files")
+    page.get_by_role("button", name="Remove page-19.jpg", exact=True).click()
+    pick_sizes(page, [["replacement.jpg", 0, True]])
+    expect(rows).to_have_count(20)
+    expect(rows.last).to_contain_text("replacement.jpg")
+
+
 def test_correct_a_selection_without_starting_over(page, cookbook):
     page.get_by_label("Recipe name").fill("Hot cross buns")
     picker = page.locator("[data-file-input]")

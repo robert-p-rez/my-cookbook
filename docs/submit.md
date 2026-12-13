@@ -51,6 +51,7 @@ Your submission goes into a private review queue. Nothing is published to the co
       <input class="cb-visually-hidden" id="recipe-files" name="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple data-file-input>
       <p class="cb-field-hint">Add pages together or one at a time. They’ll be sent in the order shown.</p>
       <div class="cb-selected-files" data-selected-files aria-live="polite"></div>
+      <p class="cb-form-status" data-file-feedback role="status"></p>
 
       <label for="recipe-notes">Notes for the reviewer <span>(optional)</span></label>
       <textarea id="recipe-notes" name="notes" rows="4" maxlength="5000" placeholder="Photo order, missing steps, family notes, or anything else that helps."></textarea>

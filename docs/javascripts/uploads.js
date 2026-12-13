@@ -59,6 +59,7 @@
   const uploadForm = root.querySelector("[data-upload-form]");
   if (uploadForm) {
     const fileInput = root.querySelector("[data-file-input]");
+    const fileFeedback = root.querySelector("[data-file-feedback]");
     const selectedFiles = root.querySelector("[data-selected-files]");
     const uploadStatus = root.querySelector("[data-upload-status]");
     const submitButton = root.querySelector("[data-submit-button]");
@@ -103,32 +104,36 @@
       );
     };
 
-    const selectionProblem = () => {
-      const source = sourceInput ? sourceInput.value.trim() : "";
-      if (!files.length && !source) {
-        return "Attach at least one photo or PDF, or paste a recipe link.";
+    const additionProblem = (file, total) => {
+      if (files.length >= MAX_FILES) return `the limit is ${MAX_FILES} files`;
+      if (!file.size) return `${file.name} is empty`;
+      if (file.size > (isPdf(file) ? DOCUMENT_LIMIT : IMAGE_LIMIT)) {
+        return `${file.name} exceeds the ${isPdf(file) ? "25 MB PDF" : "15 MB photo"} limit`;
       }
-      if (files.length > MAX_FILES) {
-        return `Attach no more than ${MAX_FILES} files.`;
-      }
-      const tooBig = files.find((file) =>
-        isPdf(file) ? file.size > DOCUMENT_LIMIT : file.size > IMAGE_LIMIT,
-      );
-      if (tooBig) {
-        return isPdf(tooBig)
-          ? `${tooBig.name} is larger than the 25 MB PDF limit.`
-          : `${tooBig.name} is larger than the 15 MB image limit.`;
-      }
-      if (files.reduce((total, file) => total + file.size, 0) > BATCH_LIMIT) {
-        return "The selected files must total 90 MB or less.";
-      }
+      if (total + file.size > BATCH_LIMIT) return `${file.name} would exceed the 90 MB total`;
       return "";
     };
 
-    fileInput.addEventListener("change", () => {
-      files.push(...fileInput.files);
-      fileInput.value = "";
+    const addFiles = (incoming) => {
+      let total = files.reduce((sum, f) => sum + f.size, 0);
+      const rejected = [];
+      for (const file of incoming) {
+        const problem = additionProblem(file, total);
+        if (problem) rejected.push(problem);
+        else {
+          files.push(file);
+          total += file.size;
+        }
+      }
       describeSelection();
+      const message = rejected.length ? `Not added: ${rejected[0]}.` : "";
+      const more = rejected.length > 1 ? ` ${rejected.length - 1} more skipped.` : "";
+      setStatus(fileFeedback, message + more, message ? "error" : "");
+    };
+
+    fileInput.addEventListener("change", () => {
+      addFiles(fileInput.files);
+      fileInput.value = "";
     });
     if (sourceInput) {
       sourceInput.addEventListener("input", () => setStatus(uploadStatus, ""));
@@ -136,9 +141,8 @@
 
     uploadForm.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const problem = selectionProblem();
-      if (problem) {
-        setStatus(uploadStatus, problem, "error");
+      if (!files.length && !sourceInput.value.trim()) {
+        setStatus(uploadStatus, "Attach at least one photo or PDF, or paste a recipe link.", "error");
         return;
       }
       submitButton.disabled = true;
@@ -158,6 +162,7 @@
         const submission = await response.json();
         uploadForm.reset();
         files.length = 0;
+        setStatus(fileFeedback, "");
         describeSelection();
         const count = submission.files.length;
         setStatus(
