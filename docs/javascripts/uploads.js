@@ -21,10 +21,14 @@
   const errorMessage = async (response) => {
     try {
       const body = await response.json();
-      return typeof body.detail === "string" ? body.detail : "The request could not be completed.";
+      if (typeof body.detail === "string") return body.detail;
     } catch {
-      return "The request could not be completed.";
+      // A body we cannot read is not a reason to say nothing.
     }
+    if (response.status === 401) return "Cloudflare Access authentication is required.";
+    if (response.status === 403) return "This request was refused from here.";
+    if (response.status === 404) return "That page no longer exists.";
+    return `The request could not be completed (${response.status}).`;
   };
 
   const request = async (url, options = {}) => {

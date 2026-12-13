@@ -403,6 +403,30 @@ def test_basic_file_form_posts_privately_when_javascript_is_unavailable(page, co
     assert [f["original_name"] for f in stored["files"]] == ["card.pdf"]
 
 
+def test_reviewer_can_reach_the_anonymous_review_page(page, cookbook):
+    page.get_by_label("Recipe name").fill("Sourdough starter")
+    page.locator("[data-file-input]").set_input_files(
+        attachment("card.jpg", image_bytes(), "image/jpeg")
+    )
+    receipt = send(page)
+    stored = json.loads((cookbook / receipt["id"] / "manifest.json").read_text())
+    assert stored["title"] == "Sourdough starter"
+    api = page.url.rsplit("/submit/", 1)[0]
+    with page.context.expect_page() as tab:
+        page.evaluate("url => window.open(url)", api + "/admin/uploads/")
+    reviewer = tab.value
+    reviewer.wait_for_load_state()
+    # Without Cloudflare Access there is no queue, only the sign-in message.
+    expect(reviewer.locator("[data-auth-panel]")).to_be_visible()
+    expect(reviewer.locator("[data-review-queue]")).to_be_hidden()
+    expect(reviewer.locator("[data-auth-status]")).to_contain_text("Cloudflare Access")
+    assert reviewer.get_by_text("Sourdough starter").count() == 0
+    review_status = page.evaluate(
+        "() => document.querySelector('[data-upload-status]').dataset.kind"
+    )
+    assert review_status == "success"
+
+
 def test_invalid_link_does_not_send_the_attached_files(page, cookbook):
     posts = []
     page.on(
