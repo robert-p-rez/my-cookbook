@@ -239,6 +239,23 @@ def test_retry_after_rate_limit_keeps_the_recipe_in_the_same_tab(page, cookbook)
     assert len(list(cookbook.glob("*/manifest.json"))) == 2
 
 
+def test_phone_shows_both_ways_to_start_and_has_touch_sized_controls(page, cookbook):
+    page.set_viewport_size({"width": 390, "height": 844})
+    form = page.locator("[data-upload-form]").bounding_box()
+    link = page.get_by_label("Recipe link").bounding_box()
+    picker = page.locator("[data-file-picker]").bounding_box()
+    assert link["height"] >= 44 and link["width"] >= form["width"] - 2
+    assert picker["y"] + picker["height"] <= 844, "one way to start was below the fold"
+    page.set_viewport_size({"width": 320, "height": 568})
+    name = "handwritten-" * 10 + "recipe.pdf"
+    page.locator("[data-file-input]").set_input_files(attachment(name, pdf_bytes(), "application/pdf"))
+    target = page.get_by_role("button", name=f"Remove {name}")
+    assert target.bounding_box()["height"] >= 44
+    assert page.evaluate("document.documentElement.scrollWidth") <= 320
+    target.click()
+    expect(page.locator("[data-file-input]")).to_be_focused()
+
+
 def test_correct_a_selection_without_starting_over(page, cookbook):
     page.get_by_label("Recipe name").fill("Hot cross buns")
     picker = page.locator("[data-file-input]")

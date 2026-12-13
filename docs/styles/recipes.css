@@ -678,6 +678,7 @@
 }
 
 .cb-auth-form input,
+.cb-upload-panel input[type="url"],
 .cb-upload-panel input[type="text"],
 .cb-upload-panel textarea {
   background: var(--cb-field);
@@ -693,6 +694,7 @@
 }
 
 .cb-auth-form input:focus,
+.cb-upload-panel input[type="url"]:focus,
 .cb-upload-panel input[type="text"]:focus,
 .cb-upload-panel textarea:focus {
   border-color: var(--cb-sage);
@@ -875,6 +877,28 @@
   color: var(--cb-ink-soft);
   font-size: 0.66rem;
   min-height: 1em;
+}
+
+.cb-upload-panel [data-identity-line]:empty {
+  display: none;
+}
+
+.cb-upload-panel [data-file-feedback]:empty {
+  margin: 0;
+  min-height: 0;
+}
+
+@media (max-width: 44rem) {
+  .cb-upload-panel input:not([type="file"]),
+  .cb-upload-panel textarea {
+    font-size: 16px;
+    min-height: 44px;
+  }
+
+  .cb-selected-files button {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 
 .cb-upload-progress {

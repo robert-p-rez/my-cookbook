@@ -7,19 +7,12 @@ hide:
 # Submit a Recipe
 
 <p class="cb-page-intro">
-Send photos of a recipe card or clipping, attach a PDF, or paste a recipe link.
-Your submission goes into a private review queue. Nothing is published to the cookbook automatically.
+Send a link, photos, or a PDF for private review. Nothing is published automatically.
 </p>
 
 <div class="cb-upload-app" data-upload-app data-mode="submit">
-  <section class="cb-upload-panel">
-    <div class="cb-panel-heading">
-      <div>
-        <p class="cb-eyebrow">New submission</p>
-        <h2>Send a recipe</h2>
-      </div>
-      <p class="cb-access-identity" data-identity-line>Private until it is reviewed.</p>
-    </div>
+  <section class="cb-upload-panel" aria-label="Recipe submission">
+    <p class="cb-access-identity" data-identity-line></p>
 
     <aside class="cb-bookmark" data-bookmark hidden>
       <p class="cb-eyebrow">You're in</p>
@@ -38,7 +31,7 @@ Your submission goes into a private review queue. Nothing is published to the co
     <form data-upload-form method="post" action="/api/submissions" enctype="multipart/form-data">
       <noscript><p class="cb-field-hint">Basic form: choose all files in one visit to the picker and enter a recipe name. Sending opens the receipt on a new page.</p></noscript>
       <label for="recipe-source">Recipe link <span>(optional)</span></label>
-      <input id="recipe-source" name="source_url" type="url" maxlength="500" placeholder="https://www.budgetbytes.com/french-onion-chicken/" data-source-input>
+      <input id="recipe-source" name="source_url" type="url" maxlength="500" placeholder="https://example.com/apple-pie" autocapitalize="none" spellcheck="false" data-source-input>
       <p class="cb-field-hint">A link is enough. If the address includes a recipe name, we’ll fill it in below.</p>
 
       <label class="cb-file-picker" for="recipe-files" data-file-picker>
@@ -55,10 +48,10 @@ Your submission goes into a private review queue. Nothing is published to the co
       <input id="recipe-title" name="title" type="text" minlength="2" maxlength="120" placeholder="Grandma's apple pie" required>
 
       <label for="recipe-notes">Notes for the reviewer <span>(optional)</span></label>
-      <textarea id="recipe-notes" name="notes" rows="4" maxlength="5000" placeholder="Photo order, missing steps, family notes, or anything else that helps."></textarea>
+      <textarea id="recipe-notes" name="notes" rows="2" maxlength="5000" placeholder="Missing steps, family notes, or anything else that helps."></textarea>
 
       <div class="cb-form-footer">
-        <p>Include at least one file or a recipe link. If automatic drafting is enabled, your photos, PDFs, notes, and links may be sent to OpenRouter and its model provider to prepare a recipe draft for the reviewer. Leave out anything you don’t want to share with them.</p>
+        <p>If automatic drafting is enabled, your files, notes, and link may be sent to OpenRouter and its model provider. Leave out anything you don’t want to share with them.</p>
         <button class="md-button md-button--primary" type="submit" data-submit-button>Send for review</button>
       </div>
       <progress class="cb-upload-progress" aria-label="Recipe upload" data-upload-progress hidden></progress>
