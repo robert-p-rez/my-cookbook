@@ -792,6 +792,11 @@
   border-color: var(--cb-coral);
 }
 
+.cb-file-picker:has(+ input:focus-visible) {
+  outline: 2px solid var(--cb-coral-dark);
+  outline-offset: 3px;
+}
+
 .cb-file-picker__icon {
   align-items: center;
   background: var(--cb-hero-bg);

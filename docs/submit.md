@@ -45,10 +45,11 @@ Your submission goes into a private review queue. Nothing is published to the co
 
       <label class="cb-file-picker" for="recipe-files">
         <span class="cb-file-picker__icon" aria-hidden="true">＋</span>
-        <strong>Choose photos or a PDF</strong>
+        <strong>Add photos or PDFs</strong>
         <span>JPEG, PNG, WebP, or PDF · up to 20 files · 15 MB per photo · 25 MB per PDF · 90 MB total</span>
       </label>
       <input class="cb-visually-hidden" id="recipe-files" name="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple data-file-input>
+      <p class="cb-field-hint">Add pages together or one at a time. They’ll be sent in the order shown.</p>
       <div class="cb-selected-files" data-selected-files aria-live="polite"></div>
 
       <label for="recipe-notes">Notes for the reviewer <span>(optional)</span></label>

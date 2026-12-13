@@ -63,10 +63,10 @@
     const uploadStatus = root.querySelector("[data-upload-status]");
     const submitButton = root.querySelector("[data-submit-button]");
     const sourceInput = root.querySelector("[data-source-input]");
+    const files = [];
 
     const describeSelection = () => {
       if (!selectedFiles) return;
-      const files = Array.from(fileInput.files);
       if (!files.length) {
         selectedFiles.replaceChildren(
           makeElement("p", "cb-selected-files__empty", "No files chosen — a recipe link on its own is fine."),
@@ -74,12 +74,22 @@
         return;
       }
       const list = document.createElement("ul");
-      files.forEach((file) => {
+      files.forEach((file, index) => {
         const item = document.createElement("li");
+        const remove = makeElement("button", "cb-link-button", "Remove");
+        remove.type = "button";
+        remove.setAttribute("aria-label", `Remove ${file.name}`);
+        remove.addEventListener("click", () => {
+          files.splice(index, 1);
+          describeSelection();
+          const remaining = selectedFiles.querySelectorAll("button");
+          (remaining[index] || remaining[index - 1] || fileInput).focus();
+        });
         item.append(
           makeElement("span", "cb-selected-files__kind", isPdf(file) ? "PDF" : "Photo"),
           makeElement("span", "cb-selected-files__name", file.name),
           makeElement("span", "cb-selected-files__size", formatBytes(file.size)),
+          remove,
         );
         list.append(item);
       });
@@ -94,7 +104,6 @@
     };
 
     const selectionProblem = () => {
-      const files = Array.from(fileInput.files);
       const source = sourceInput ? sourceInput.value.trim() : "";
       if (!files.length && !source) {
         return "Attach at least one photo or PDF, or paste a recipe link.";
@@ -116,7 +125,11 @@
       return "";
     };
 
-    fileInput.addEventListener("change", describeSelection);
+    fileInput.addEventListener("change", () => {
+      files.push(...fileInput.files);
+      fileInput.value = "";
+      describeSelection();
+    });
     if (sourceInput) {
       sourceInput.addEventListener("input", () => setStatus(uploadStatus, ""));
     }
@@ -131,9 +144,12 @@
       submitButton.disabled = true;
       setStatus(uploadStatus, "Uploading and checking your files…");
       try {
+        const body = new FormData(uploadForm);
+        body.delete("files");
+        for (const file of files) body.append("files", file);
         const response = await request("/api/submissions", {
           method: "POST",
-          body: new FormData(uploadForm),
+          body,
         });
         if (!response.ok) {
           setStatus(uploadStatus, await errorMessage(response), "error");
@@ -141,6 +157,7 @@
         }
         const submission = await response.json();
         uploadForm.reset();
+        files.length = 0;
         describeSelection();
         const count = submission.files.length;
         setStatus(
