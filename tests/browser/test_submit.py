@@ -403,6 +403,28 @@ def test_basic_file_form_posts_privately_when_javascript_is_unavailable(page, co
     assert [f["original_name"] for f in stored["files"]] == ["card.pdf"]
 
 
+def test_invalid_link_does_not_send_the_attached_files(page, cookbook):
+    posts = []
+    page.on(
+        "request",
+        lambda request: posts.append(request.url) if request.method == "POST" else None,
+    )
+    page.locator("[data-file-input]").set_input_files(
+        attachment("card.jpg", image_bytes(), "image/jpeg")
+    )
+    page.get_by_label("Recipe name").fill("Pickles")
+    source = page.get_by_label("Recipe link")
+    source.fill("ftp://example.org/pickles")
+    page.get_by_role("button", name="Send for review").click()
+    assert not source.evaluate("el => el.checkValidity()"), (
+        "the web-only URL rule was left to the server"
+    )
+    expect(source).to_be_focused()
+    assert not posts
+    source.fill("")
+    assert [f["original_name"] for f in send(page)["files"]] == ["card.jpg"]
+
+
 def test_pasting_just_a_recipe_link_sends_no_empty_attachment(page, cookbook):
     link = "https://example.com/recipes/apple-pie/"
     page.get_by_label("Recipe name").fill("Apple pie")

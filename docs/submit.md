@@ -31,7 +31,7 @@ Send a link, photos, or a PDF for private review. Nothing is published automatic
     <form data-upload-form method="post" action="/api/submissions" enctype="multipart/form-data">
       <noscript><p class="cb-field-hint">Basic form: choose all files in one visit to the picker and enter a recipe name. Sending opens the receipt on a new page.</p></noscript>
       <label for="recipe-source">Recipe link <span>(optional)</span></label>
-      <input id="recipe-source" name="source_url" type="url" maxlength="500" placeholder="https://example.com/apple-pie" autocapitalize="none" spellcheck="false" data-source-input>
+      <input id="recipe-source" name="source_url" type="url" pattern="[Hh][Tt][Tt][Pp][Ss]?://.+" title="Use a full http:// or https:// address" maxlength="500" placeholder="https://example.com/apple-pie" autocapitalize="none" spellcheck="false" data-source-input>
       <p class="cb-field-hint">A link is enough. If the address includes a recipe name, we’ll fill it in below.</p>
 
       <label class="cb-file-picker" for="recipe-files" data-file-picker>
