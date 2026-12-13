@@ -2,8 +2,10 @@ import json
 import base64
 import os
 import time
+from io import BytesIO
 
 import pytest
+from PIL import Image
 from playwright.sync_api import expect
 
 from upload_service.tests.test_app import image_bytes, pdf_bytes
@@ -127,6 +129,64 @@ def test_twentieth_file_is_kept_and_can_be_replaced(page, cookbook):
     pick_sizes(page, [["replacement.jpg", 0, True]])
     expect(rows).to_have_count(20)
     expect(rows.last).to_contain_text("replacement.jpg")
+
+
+def test_throttled_file_upload_shows_bytes_moving_before_success(page, cookbook, browser_name):
+    if browser_name != "chromium":
+        pytest.skip("CDP bandwidth shaping requires Chromium")
+    output = BytesIO()
+    Image.effect_noise((900, 900), 70).convert("RGB").save(output, "JPEG", quality=90)
+    data = output.getvalue()
+    picker = page.locator("[data-file-input]")
+    picker.set_input_files(attachment("scan.jpg", data, "image/jpeg"))
+    page.get_by_label("Recipe name").fill("Slow link")
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Network.enable")
+    cdp.send("Network.emulateNetworkConditions", {
+        "offline": False, "latency": 30, "downloadThroughput": -1, "uploadThroughput": 100_000,
+    })
+    page.get_by_role("button", name="Send for review").click()
+    progress = page.get_by_role("progressbar", name="Recipe upload")
+    expect(progress).to_be_visible(timeout=1500)
+    page.wait_for_function("""() => { const p = document.querySelector('[data-upload-progress]');
+      return !p.hidden && p.value > 0 && p.value < p.max; }""", timeout=8000)
+    expect(page.locator("[data-upload-status]")).to_have_attribute("data-kind", "success", timeout=15000)
+    expect(progress).to_have_count(0)
+    manifest, = cookbook.glob("*/manifest.json")
+    stored, = json.loads(manifest.read_text())["files"]
+    assert (manifest.parent / stored["filename"]).read_bytes() == data
+
+
+def test_rejected_image_can_be_replaced_without_reentering_notes(page, cookbook):
+    page.get_by_label("Recipe name").fill("Pancakes")
+    page.get_by_label("Notes for the reviewer").fill("Keep the pan hot")
+    picker = page.locator("[data-file-input]")
+    picker.set_input_files([
+        attachment("front.jpg", image_bytes(), "image/jpeg"),
+        attachment("broken.jpg", b"not an image", "image/jpeg"),
+    ])
+    with page.expect_response("**/api/submissions") as rejected:
+        page.get_by_role("button", name="Send for review").click()
+    assert rejected.value.status == 415
+    expect(page.locator("[data-upload-status]")).to_contain_text("broken.jpg")
+    assert not list(cookbook.glob("*/manifest.json"))
+    page.get_by_role("button", name="Remove broken.jpg").click()
+    picker.set_input_files(attachment("back.jpg", image_bytes("blue"), "image/jpeg"))
+    receipt = send(page)
+    stored = json.loads((cookbook / receipt["id"] / "manifest.json").read_text())
+    assert stored["notes"] == "Keep the pan hot"
+    assert [f["original_name"] for f in stored["files"]] == ["front.jpg", "back.jpg"]
+
+
+def test_unrecognized_success_response_never_discards_an_entry(page, cookbook):
+    page.route("**/api/submissions", lambda route: route.fulfill(status=200, content_type="text/html", body="<h1>Sign in again</h1>"))
+    page.get_by_label("Recipe name").fill("Custard")
+    page.locator("[data-file-input]").set_input_files(attachment("card.pdf", pdf_bytes(), "application/pdf"))
+    page.get_by_role("button", name="Send for review").click()
+    expect(page.locator("[data-upload-status]")).to_contain_text("No confirmation received")
+    expect(page.get_by_label("Recipe name")).to_have_value("Custard")
+    expect(page.get_by_role("button", name="Remove card.pdf")).to_be_enabled()
+    assert not list(cookbook.glob("*/manifest.json"))
 
 
 def test_pending_send_cannot_lose_edits_or_queue_a_second_post(page, cookbook):

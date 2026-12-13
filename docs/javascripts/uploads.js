@@ -79,6 +79,7 @@
     const fileFeedback = root.querySelector("[data-file-feedback]");
     const selectedFiles = root.querySelector("[data-selected-files]");
     const uploadStatus = root.querySelector("[data-upload-status]");
+    const progress = root.querySelector("[data-upload-progress]");
     const submitButton = root.querySelector("[data-submit-button]");
     const sourceInput = root.querySelector("[data-source-input]");
     const files = [];
@@ -189,6 +190,28 @@
       });
     }
 
+    // Fetch doesn't expose upload progress. Same-origin XHR sends the same
+    // cookies and multipart body, and separates bytes sent from receipt.
+    const sendRecipe = (body) => new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/submissions");
+      xhr.responseType = "json";
+      if (files.length) {
+        progress.removeAttribute("value");
+        progress.hidden = false;
+        xhr.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+          if (lengthComputable && total) progress.value = loaded / total;
+        };
+        xhr.upload.onload = () => {
+          progress.hidden = true;
+          setStatus(uploadStatus, "Files transferred. Waiting for confirmation…");
+        };
+      }
+      xhr.onload = () => resolve(xhr);
+      xhr.onerror = xhr.onabort = () => reject(new Error("No upload response"));
+      xhr.send(body);
+    });
+
     uploadForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (submitButton.disabled) return;
@@ -202,23 +225,21 @@
       for (const file of files) body.append("files", file);
       const controls = Array.from(uploadForm.elements).filter((element) => !element.disabled);
       controls.forEach((element) => { element.disabled = true; });
-      setStatus(uploadStatus, files.length ? "Uploading and checking your files…" : "Sending your recipe link…");
+      setStatus(uploadStatus, files.length ? "Uploading your files…" : "Sending your recipe link…");
       try {
-        const response = await request("/api/submissions", {
-          method: "POST",
-          body,
-        });
-        if (!response.ok) {
-          setStatus(uploadStatus, await errorMessage(response), "error");
+        const { status, response } = await sendRecipe(body);
+        if (status < 200 || status >= 300) {
+          const detail = typeof response?.detail === "string" ? response.detail : "Your submission could not be confirmed.";
+          setStatus(uploadStatus, detail, "error");
           return;
         }
-        const submission = await response.json();
+        if (!Array.isArray(response?.files)) throw new Error("Missing receipt");
+        const count = response.files.length;
         uploadForm.reset();
         titleEdited = false;
         files.length = 0;
         setStatus(fileFeedback, "");
         describeSelection();
-        const count = submission.files.length;
         setStatus(
           uploadStatus,
           count
@@ -229,6 +250,7 @@
       } catch {
         setStatus(uploadStatus, "No confirmation received. Your entry is still here. Check your connection before trying again.", "error");
       } finally {
+        progress.hidden = true;
         controls.forEach((element) => { element.disabled = false; });
         if (refusal) {
           submitButton.disabled = true;
