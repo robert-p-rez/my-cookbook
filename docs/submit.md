@@ -35,7 +35,8 @@ Your submission goes into a private review queue. Nothing is published to the co
       <p class="cb-form-status" data-bookmark-status role="status"></p>
     </aside>
 
-    <form data-upload-form>
+    <form data-upload-form method="post" action="/api/submissions" enctype="multipart/form-data">
+      <noscript><p class="cb-field-hint">Basic form: choose all files in one visit to the picker and enter a recipe name. Sending opens the receipt on a new page.</p></noscript>
       <label for="recipe-source">Recipe link <span>(optional)</span></label>
       <input id="recipe-source" name="source_url" type="url" maxlength="500" placeholder="https://www.budgetbytes.com/french-onion-chicken/" data-source-input>
       <p class="cb-field-hint">A link is enough. If the address includes a recipe name, we’ll fill it in below.</p>

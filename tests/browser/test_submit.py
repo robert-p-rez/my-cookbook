@@ -275,6 +275,22 @@ def test_link_suggests_an_editable_name_without_copying_tracking_data(page, cook
     assert send(page)["title"] == "Shortbread"
 
 
+@pytest.mark.browser_context_args(java_script_enabled=False)
+def test_basic_file_form_posts_privately_when_javascript_is_unavailable(page, cookbook):
+    page.get_by_label("Recipe name").fill("Family cornbread")
+    page.get_by_label("Notes for the reviewer").fill("Handwritten note")
+    page.locator("[data-file-input]").set_input_files(attachment("card.pdf", pdf_bytes(), "application/pdf"))
+    with page.expect_navigation() as nav:
+        page.get_by_role("button", name="Send for review").click()
+    assert nav.value.request.method == "POST", "the fallback exposed form fields in the URL"
+    assert page.url.endswith("/api/submissions")
+    assert nav.value.status == 201
+    manifest, = cookbook.glob("*/manifest.json")
+    stored = json.loads(manifest.read_text())
+    assert stored["title"] == "Family cornbread" and stored["notes"] == "Handwritten note"
+    assert [f["original_name"] for f in stored["files"]] == ["card.pdf"]
+
+
 def test_pasting_just_a_recipe_link_sends_no_empty_attachment(page, cookbook):
     link = "https://example.com/recipes/apple-pie/"
     page.get_by_label("Recipe name").fill("Apple pie")
