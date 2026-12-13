@@ -82,6 +82,7 @@
     const progress = root.querySelector("[data-upload-progress]");
     const submitButton = root.querySelector("[data-submit-button]");
     const sourceInput = root.querySelector("[data-source-input]");
+    const acceptedTypes = fileInput.accept.split(",");
     const files = [];
     let refusal = "";
     const titleInput = uploadForm.elements.namedItem("title");
@@ -129,6 +130,13 @@
     const additionProblem = (file, total) => {
       if (files.length >= MAX_FILES) return `the limit is ${MAX_FILES} files`;
       if (!file.size) return `${file.name} is empty`;
+      // Generic/absent MIME is common on mobile. If metadata is inconclusive,
+      // leave the final decision to the API, which checks the actual bytes.
+      const specificType = file.type && file.type !== "application/octet-stream";
+      if (!acceptedTypes.includes(file.type) && !/\.(jpe?g|png|webp|pdf)$/i.test(file.name)
+          && (specificType || /\.hei[cf]$/i.test(file.name))) {
+        return `${file.name} needs to be exported as JPEG, PNG, WebP, or PDF`;
+      }
       if (file.size > (isPdf(file) ? DOCUMENT_LIMIT : IMAGE_LIMIT)) {
         return `${file.name} exceeds the ${isPdf(file) ? "25 MB PDF" : "15 MB photo"} limit`;
       }

@@ -36,6 +36,19 @@ def send(page):
     return response.json()
 
 
+def test_unsupported_phone_photo_is_flagged_without_losing_other_pages(page, cookbook):
+    page.locator("[data-file-input]").set_input_files([
+        attachment("IMG_0001.HEIC", b"heic example", "image/heic"),
+        # Some mobile file providers supply neither an extension nor a MIME type.
+        attachment("scan", image_bytes(), "application/octet-stream"),
+    ])
+    expect(page.locator("[data-file-feedback]")).to_contain_text("IMG_0001.HEIC", timeout=1500)
+    expect(page.locator("[data-file-feedback]")).to_contain_text("JPEG")
+    expect(page.locator("[data-selected-files] li")).to_have_count(1)
+    page.get_by_label("Recipe name").fill("Rye bread")
+    assert [f["original_name"] for f in send(page)["files"]] == ["scan"]
+
+
 def test_empty_file_is_reported_at_pick_time_and_good_pages_are_kept(page, cookbook):
     picker = page.locator("[data-file-input]")
     picker.set_input_files([
