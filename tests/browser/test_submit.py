@@ -126,6 +126,32 @@ def test_twentieth_file_is_kept_and_can_be_replaced(page, cookbook):
     expect(rows.last).to_contain_text("replacement.jpg")
 
 
+def test_pending_send_cannot_lose_edits_or_queue_a_second_post(page, cookbook):
+    captured = []
+    page.route("**/api/submissions", lambda route: captured.append(route))
+    page.get_by_label("Recipe name").fill("Biscuits")
+    page.get_by_label("Notes for the reviewer").fill("Use cold butter")
+    page.locator("[data-file-input]").set_input_files(attachment("front.jpg", image_bytes(), "image/jpeg"))
+    with page.expect_request("**/api/submissions"):
+        page.get_by_role("button", name="Send for review").click()
+    expect(page.get_by_label("Recipe name")).to_be_disabled(timeout=1500)
+    expect(page.get_by_label("Notes for the reviewer")).to_be_disabled()
+    expect(page.get_by_role("button", name="Remove front.jpg")).to_be_disabled()
+    page.locator("[data-upload-form]").evaluate("form => form.requestSubmit()")
+    # A drop while uploading must not add a file that will be silently lost on success.
+    transfer_file(page, "drop", "later.jpg", image_bytes(), "image/jpeg")
+    expect(page.locator("[data-selected-files] li")).to_have_count(1)
+    assert len(captured) == 1
+    captured[0].abort("failed")
+    expect(page.locator("[data-upload-status]")).to_have_attribute("data-kind", "error")
+    expect(page.get_by_label("Recipe name")).to_be_enabled()
+    expect(page.get_by_label("Notes for the reviewer")).to_have_value("Use cold butter")
+    page.unroute("**/api/submissions")
+    receipt = send(page)
+    assert [f["original_name"] for f in receipt["files"]] == ["front.jpg"]
+    assert len(list(cookbook.glob("*/manifest.json"))) == 1
+
+
 def test_correct_a_selection_without_starting_over(page, cookbook):
     page.get_by_label("Recipe name").fill("Hot cross buns")
     picker = page.locator("[data-file-input]")

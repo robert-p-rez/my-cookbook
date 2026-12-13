@@ -65,6 +65,7 @@
     const submitButton = root.querySelector("[data-submit-button]");
     const sourceInput = root.querySelector("[data-source-input]");
     const files = [];
+    let refusal = "";
 
     const describeSelection = () => {
       if (!selectedFiles) return;
@@ -115,6 +116,7 @@
     };
 
     const addFiles = (incoming) => {
+      if (fileInput.disabled) return;
       let total = files.reduce((sum, f) => sum + f.size, 0);
       const rejected = [];
       for (const file of incoming) {
@@ -140,7 +142,7 @@
       if (!Array.from(event.dataTransfer.types).includes("Files")) return;
       event.preventDefault();
       picker.classList.add("is-dragging");
-      event.dataTransfer.dropEffect = "copy";
+      event.dataTransfer.dropEffect = fileInput.disabled ? "none" : "copy";
     });
     picker.addEventListener("dragleave", (event) => {
       if (!picker.contains(event.relatedTarget)) picker.classList.remove("is-dragging");
@@ -161,21 +163,26 @@
       addFiles(data.files);
     });
     if (sourceInput) {
-      sourceInput.addEventListener("input", () => setStatus(uploadStatus, ""));
+      sourceInput.addEventListener("input", () => {
+        if (!refusal) setStatus(uploadStatus, "");
+      });
     }
 
     uploadForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (submitButton.disabled) return;
       if (!files.length && !sourceInput.value.trim()) {
         setStatus(uploadStatus, "Attach at least one photo or PDF, or paste a recipe link.", "error");
         return;
       }
-      submitButton.disabled = true;
-      setStatus(uploadStatus, "Uploading and checking your files…");
+      // Snapshot before disabling: FormData omits disabled controls.
+      const body = new FormData(uploadForm);
+      body.delete("files");
+      for (const file of files) body.append("files", file);
+      const controls = Array.from(uploadForm.elements).filter((element) => !element.disabled);
+      controls.forEach((element) => { element.disabled = true; });
+      setStatus(uploadStatus, files.length ? "Uploading and checking your files…" : "Sending your recipe link…");
       try {
-        const body = new FormData(uploadForm);
-        body.delete("files");
-        for (const file of files) body.append("files", file);
         const response = await request("/api/submissions", {
           method: "POST",
           body,
@@ -198,9 +205,13 @@
           "success",
         );
       } catch {
-        setStatus(uploadStatus, "The upload failed. Check your connection and try again.", "error");
+        setStatus(uploadStatus, "No confirmation received. Your entry is still here. Check your connection before trying again.", "error");
       } finally {
-        submitButton.disabled = false;
+        controls.forEach((element) => { element.disabled = false; });
+        if (refusal) {
+          submitButton.disabled = true;
+          setStatus(uploadStatus, refusal, "error");
+        }
       }
     });
 
@@ -261,6 +272,7 @@
           identityLine.textContent = `Submitting as ${who.email}`;
         }
         if (who.refusal) {
+          refusal = who.refusal;
           if (submitButton) submitButton.disabled = true;
           setStatus(uploadStatus, who.refusal, "error");
           return;
