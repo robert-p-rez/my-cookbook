@@ -194,6 +194,27 @@ def test_correct_a_selection_without_starting_over(page, cookbook):
     assert [f["original_name"] for f in send(page)["files"]] == ["keep.jpg"]
 
 
+def test_link_suggests_an_editable_name_without_copying_tracking_data(page, cookbook):
+    source = page.get_by_label("Recipe link")
+    title = page.get_by_label("Recipe name")
+    source.fill("https://example.org/recipes/cr%C3%A8me-br%C3%BBl%C3%A9e/?ref=private#method")
+    expect(title).to_have_value("Crème brûlée", timeout=1500)
+    source.fill("https://example.org/potato-soup.html")
+    expect(title).to_have_value("Potato soup")
+    title.fill("Gabby’s potato soup")
+    source.fill("https://example.org/potato-soup-v2")
+    expect(title).to_have_value("Gabby’s potato soup")
+    assert send(page)["title"] == "Gabby’s potato soup"
+    source.fill("https://example.org/chicken-pie/")
+    expect(title).to_have_value("Chicken pie")
+    source.fill("https://example.org/?recipe=12345")
+    expect(title).to_have_value("")
+    source.fill("https://example.org/recipes/8875fee5-1caa-468e-958e-c0ef8578549a/")
+    expect(title).to_have_value("")
+    source.fill("https://example.org/shortbread/")
+    assert send(page)["title"] == "Shortbread"
+
+
 def test_pasting_just_a_recipe_link_sends_no_empty_attachment(page, cookbook):
     link = "https://example.com/recipes/apple-pie/"
     page.get_by_label("Recipe name").fill("Apple pie")

@@ -52,6 +52,23 @@
 
   const isPdf = (file) => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
 
+  // Suggest a name locally from a readable URL path; never fetch the link or
+  // use its query parameters, fragment, or an opaque recipe ID as a title.
+  const linkTitle = (source) => {
+    try {
+      const url = new URL(source);
+      if (!["http:", "https:"].includes(url.protocol)) return "";
+      const leaf = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || "");
+      if (/^[\da-f-]{16,}$/i.test(leaf)) return "";
+      const name = leaf.replace(/\.html?$/i, "").replace(/[-_]+/g, " ").trim();
+      if (name.length < 2 || name.length > 120 || !/\p{L}{2}/u.test(name)) return "";
+      if (!/^[\p{L}\p{M}\d '’]+$/u.test(name) || /^(index|recipe|recipes|print|view)$/i.test(name)) return "";
+      return name.charAt(0).toUpperCase() + name.slice(1);
+    } catch {
+      return "";
+    }
+  };
+
   /* ---------------------------------------------------------------- *
    * Submitting is public: no session check, no sign-in, no gating.    *
    * ---------------------------------------------------------------- */
@@ -66,6 +83,9 @@
     const sourceInput = root.querySelector("[data-source-input]");
     const files = [];
     let refusal = "";
+    const titleInput = uploadForm.elements.namedItem("title");
+    let titleEdited = Boolean(titleInput.value);
+    titleInput.addEventListener("input", () => { titleEdited = true; });
 
     const describeSelection = () => {
       if (!selectedFiles) return;
@@ -164,6 +184,7 @@
     });
     if (sourceInput) {
       sourceInput.addEventListener("input", () => {
+        if (!titleEdited) titleInput.value = linkTitle(sourceInput.value);
         if (!refusal) setStatus(uploadStatus, "");
       });
     }
@@ -193,6 +214,7 @@
         }
         const submission = await response.json();
         uploadForm.reset();
+        titleEdited = false;
         files.length = 0;
         setStatus(fileFeedback, "");
         describeSelection();
