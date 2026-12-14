@@ -21,6 +21,7 @@ class PermanentFailure(Exception):
 
 
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024  # aggregate, before base64 encoding
+MAX_OUTPUT_TOKENS = 12000  # reasoning counts against this; 4096 lost two-page drafts
 MEDIA = {'image/png': ('image', {'.png'}), 'image/jpeg': ('image', {'.jpg', '.jpeg'}),
          'image/webp': ('image', {'.webp'}), 'application/pdf': ('document', {'.pdf'})}
 
@@ -83,14 +84,19 @@ def _json_object(text):
 UNTITLED = 'Untitled recipe'
 MAX_TITLE_CHARS = 120
 
-# Stems that say nothing about the recipe: a camera roll or a scanner wrote
-# them, so a submission carrying only these is better off unnamed.
-GENERIC_STEM = re.compile(r'(?:img|dsc|dscn|pxl|image|photo|picture|scan|scanned|screenshot'
-                          r'|page|doc|document|file|recipe|recipes|attachment|upload'
-                          r'|untitled|front|back|side|copy|index|print|view)'
-                          r'(?:[\s._-]*\d+)*', re.I)
+# Words that say nothing about the recipe: a camera roll or a scanner wrote them,
+# so a submission carrying only these is better off unnamed.
+GENERIC_WORD = re.compile(r'(?:img|dsc|dscn|pxl|image|photo|picture|scan|scanned|screenshot'
+                          r'|page|doc|document|file|recipe|recipes|card|cards|attachment'
+                          r'|upload|untitled|front|back|side|copy|index|print|view)\d*', re.I)
 OPAQUE_LEAF = re.compile(r'[\da-f-]{16,}', re.I)
 READABLE_NAME = re.compile(r"[\w '’]+", re.UNICODE)
+
+
+def _is_generic(stem):
+    """Every word is a scanner's or a camera's own name, plus numbers."""
+    words = [word for word in re.split(r'[\s._-]+', stem.strip()) if word]
+    return bool(words) and all(word.isdigit() or GENERIC_WORD.fullmatch(word) for word in words)
 
 
 def _plain_text(value, limit=MAX_TITLE_CHARS):
@@ -128,7 +134,7 @@ def _name_from_file(name):
     if not isinstance(name, str) or not name.strip():
         return ''
     stem = name.rsplit('.', 1)[0] if '.' in name else name
-    if GENERIC_STEM.fullmatch(stem.strip()) or OPAQUE_LEAF.fullmatch(stem.strip()):
+    if _is_generic(stem) or OPAQUE_LEAF.fullmatch(stem.strip()):
         return ''
     return _readable_name(stem)
 
@@ -177,11 +183,17 @@ def _recipe(result, fallback=''):
     message = _message(output)
     if not isinstance(message.get('content'), list):
         raise ConnectionError('OpenRouter returned no message.')
-    texts = [part.get('text') for part in message['content']
-             if isinstance(part, dict) and part.get('type') == 'output_text']
+    texts = [part['text'] for part in message['content']
+             if isinstance(part, dict) and part.get('type') == 'output_text'
+             and isinstance(part.get('text'), str) and part['text'].strip()]
+    if not texts:
+        # A thinking model that spent its whole budget reasoning returns a message
+        # with nothing in it. The reply is unusable; the submission is not at
+        # fault, and another attempt usually lands.
+        raise ConnectionError('OpenRouter returned an empty message.')
     try:
-        data = _json_object(next(text for text in texts if isinstance(text, str)))
-    except (StopIteration, ValueError) as exc:
+        data = _json_object(texts[0])
+    except ValueError as exc:
         raise PermanentFailure('The provider returned no readable recipe.') from exc
     if data is None:
         raise PermanentFailure('No complete recipe was found in the submission.')
@@ -330,7 +342,7 @@ def generate_recipe(directory: Path, manifest: dict, api_key: str, model: str) -
     if any(not isinstance(hints[k], str) or len(hints[k]) > limit for k, limit in [('title', 120), ('notes', 5000)]):
         raise PermanentFailure('Invalid recipe title or notes.')
     payload = {'model': model, 'instructions': INSTRUCTIONS, 'store': False,
-               'input': [{'role': 'user', 'content': []}], 'max_output_tokens': 4096}
+               'input': [{'role': 'user', 'content': []}], 'max_output_tokens': MAX_OUTPUT_TOKENS}
     content = payload['input'][0]['content']
     content.append({'type': 'input_text', 'text': json.dumps(hints)})
     link = None

@@ -274,6 +274,7 @@ def test_an_unnamed_link_submission_takes_its_name_from_the_address(tmp_path, pr
     ({'files': [{'original_name': 'Nana’s scones.JPG'}]}, 'Nana’s scones'),
     ({'files': [{'original_name': 'IMG_0042.HEIC'}]}, ''),
     ({'files': [{'original_name': 'scan.pdf'}, {'original_name': 'page-2.jpg'}]}, ''),
+    ({'files': [{'original_name': 'card-front.jpg'}, {'original_name': 'card-back.jpg'}]}, ''),
     ({'files': [{'original_name': 'page-2.jpg'}, {'original_name': 'sourdough-starter.pdf'}]}, 'Sourdough starter'),
     ({'source_url': 'https://recipes.example.com/the-best-corn-cakes'}, 'The best corn cakes'),
     ({'source_url': 'https://recipes.example.com/potato-soup.html'}, 'Potato soup'),
@@ -282,7 +283,7 @@ def test_an_unnamed_link_submission_takes_its_name_from_the_address(tmp_path, pr
     ({'source_url': 'ftp://recipes.example.com/pie'}, ''),
     ({}, ''),
 ], ids=['submitter-title-wins', 'from-the-file-name', 'unicode-file-name', 'camera-name',
-        'all-generic-file-names', 'first-readable-file-name', 'from-the-link', 'link-with-suffix',
+        'all-generic-file-names', 'scan-of-a-card', 'first-readable-file-name', 'from-the-link', 'link-with-suffix',
         'opaque-link-id', 'link-query-only', 'not-a-web-link', 'nothing-at-all'])
 def test_a_derived_name_only_ever_comes_from_something_readable(manifest, expected, converter):
     assert converter.derived_title(manifest) == expected
@@ -376,3 +377,19 @@ def test_a_reply_with_no_json_at_all_is_still_permanent(tmp_path, upload, provid
     provider.respond(text='I could not read that card clearly enough.')
     with pytest.raises(converter.PermanentFailure):
         converter.generate_recipe(tmp_path, upload, KEY, MODEL)
+
+
+# A thinking model spends its budget before it writes anything: on a two-page card
+# deepseek-v4.1-flash returned 4096 of 4096 output tokens as reasoning and an empty
+# message, which is a lost draft rather than a bad submission.
+
+def test_the_reply_budget_leaves_room_for_a_thinking_model(tmp_path, upload, provider, converter):
+    converter.generate_recipe(tmp_path, upload, KEY, MODEL)
+    assert provider.payload['max_output_tokens'] >= 8192
+
+
+def test_a_reply_that_arrived_empty_is_retryable(tmp_path, upload, provider, converter):
+    provider.respond(text='')
+    with pytest.raises(Exception) as caught:
+        converter.generate_recipe(tmp_path, upload, KEY, MODEL)
+    assert not isinstance(caught.value, converter.PermanentFailure)
