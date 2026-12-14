@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from io import BytesIO
 
 from fastapi.testclient import TestClient
@@ -107,6 +108,66 @@ def test_anyone_can_submit_without_signing_in(tmp_path) -> None:
     assert body["title"] == "Grandma's apple pie"
     assert len(body["files"]) == 1
     assert body["files"][0]["kind"] == "image"
+
+
+# The name is optional: the card usually carries its own, and the reviewer sees
+# whatever the parser read off it. Nothing here may come back blank.
+
+
+def test_a_submission_without_a_recipe_name_is_accepted(tmp_path) -> None:
+    client = public_client(tmp_path)
+
+    response = client.post(
+        "/api/submissions", data={"notes": "Front of the card"}, files=[photo("nanas-scones.jpg")]
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["title"] == "Nanas scones"
+    (manifest_path,) = tmp_path.glob("*/manifest.json")
+    assert json.loads(manifest_path.read_text())["title"] == ""
+
+
+def test_an_unnamed_submission_is_named_from_its_link(tmp_path) -> None:
+    client = public_client(tmp_path)
+
+    response = client.post("/api/submissions", data={"source_url": RECIPE_LINK})
+
+    assert response.status_code == 201, response.text
+    assert response.json()["title"] == "French onion chicken"
+
+
+def test_an_unnamed_submission_with_nothing_to_name_it_says_so(tmp_path) -> None:
+    client = public_client(tmp_path)
+
+    response = client.post("/api/submissions", data={}, files=[photo("front.jpg")])
+
+    assert response.status_code == 201, response.text
+    assert response.json()["title"] == "Untitled recipe"
+
+
+def test_a_named_submission_still_has_to_be_usable(tmp_path) -> None:
+    response = submit(public_client(tmp_path), "x")
+
+    assert response.status_code == 422
+
+
+def test_the_queue_names_an_unnamed_submission_from_its_draft(tmp_path) -> None:
+    client = public_client(tmp_path)
+    receipt = client.post("/api/submissions", data={}, files=[photo("front.jpg")]).json()
+    draft = tmp_path / receipt["id"] / "generation"
+    draft.mkdir()
+    (draft / "recipe.md").write_text(
+        '---\ntitle: "Skillet cornbread"\ntags: []\n---\n\n# Skillet cornbread\n', encoding="utf-8"
+    )
+
+    (item,) = admin_client(tmp_path).get("/admin/api/submissions").json()["submissions"]
+
+    assert item["generation"] == {
+        "status": "ready",
+        "url": f"/admin/api/submissions/{receipt['id']}/recipe.md",
+        "title": "Skillet cornbread",
+    }
+    assert item["title"] == "Skillet cornbread"
 
 
 def test_receipt_exposes_no_private_urls(tmp_path) -> None:

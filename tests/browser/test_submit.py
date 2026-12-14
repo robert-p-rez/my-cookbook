@@ -27,6 +27,30 @@ def test_second_picker_visit_adds_pages_in_order(page, cookbook):
     expect(page.locator("[data-selected-files] li")).to_have_count(0)
 
 
+def test_a_submission_without_a_recipe_name_is_never_blocked(page, cookbook):
+    name = page.get_by_label("Recipe name")
+    assert not name.evaluate("el => el.required"), "the name is still a required field"
+    assert name.evaluate("el => el.checkValidity()")
+    page.locator("[data-file-input]").set_input_files(
+        attachment("nanas-scones.jpg", image_bytes(), "image/jpeg")
+    )
+    receipt = send(page)
+    stored = json.loads((cookbook / receipt["id"] / "manifest.json").read_text())
+    assert stored["title"] == ""
+    assert receipt["title"] == "Nanas scones"
+
+
+def test_a_link_with_no_name_is_still_named_in_the_receipt(page, cookbook):
+    page.get_by_label("Recipe link").fill("https://example.org/recipes/apple-pie/")
+    # The link suggests a name; clearing it must still send, and the receipt
+    # still has something to call the submission.
+    page.get_by_label("Recipe name").fill("")
+    receipt = send(page)
+    stored = json.loads((cookbook / receipt["id"] / "manifest.json").read_text())
+    assert stored["title"] == "" and stored["files"] == []
+    assert receipt["title"] == "Apple pie"
+
+
 def send(page):
     with page.expect_response(
         lambda r: r.url.endswith("/api/submissions") and r.request.method == "POST"

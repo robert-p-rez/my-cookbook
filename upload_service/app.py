@@ -73,6 +73,7 @@ from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 from pypdf import PdfReader
 
+from .converter import UNTITLED, derived_title
 from .jobs import Worker, generation
 
 
@@ -492,6 +493,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         status = generation(submission_directory(submission_id))
         if status:
             copy["generation"] = status
+        copy["title"] = display_title(manifest, (status or {}).get("title", ""))
         copy["files"] = [
             {
                 **item,
@@ -501,11 +503,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ]
         return copy
 
+    def display_title(manifest: dict[str, Any], draft_title: str = "") -> str:
+        """What to call a submission that nobody named.
+
+        The submitter's own name first, then the one the parser read off the
+        card, then whatever the link or the file names can tell us — so an
+        unnamed submission is never a blank row in the queue or the receipt.
+        """
+        for candidate in (manifest.get("title"), draft_title):
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        return derived_title(manifest) or UNTITLED
+
     def receipt(manifest: dict[str, Any]) -> dict[str, Any]:
         """What a submitter gets back: their own batch, with no private URLs."""
         return {
             "id": manifest["id"],
-            "title": manifest["title"],
+            "title": display_title(manifest),
             "source_url": manifest.get("source_url", ""),
             "uploaded_at": manifest["uploaded_at"],
             "files": [dict(item) for item in manifest.get("files", [])],
@@ -682,7 +696,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def create_submission(
         request: Request,
         response: Response,
-        title: Annotated[str, Form()],
+        title: Annotated[str, Form()] = "",
         files: Annotated[list[UploadFile] | None, File()] = None,
         notes: Annotated[str, Form()] = "",
         source_url: Annotated[str, Form()] = "",
@@ -691,8 +705,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         Open to anyone with the link unless ``SUBMITTER_ALLOWLIST`` or
         ``SUBMIT_REQUIRES_IDENTITY`` is configured, in which case the caller
-        must have validated with Cloudflare Access first. Either way the
-        submission is attributed to a submitter, who can be denied later.
+        must have validated with Cloudflare Access first. The name is optional:
+        the card usually carries its own, and the parser reads it off there.
+        Either way the submission is attributed to a submitter, who can be
+        denied later.
         """
         verify_origin(request)
         caller = resolve_caller(request)
@@ -712,7 +728,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         uploads = list(files or [])
         title = title.strip()
         notes = notes.strip()
-        if not 2 <= len(title) <= 120:
+        if title and not 2 <= len(title) <= 120:
             raise HTTPException(
                 status_code=422, detail="Recipe title must be 2–120 characters"
             )

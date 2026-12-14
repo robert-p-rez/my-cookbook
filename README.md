@@ -40,8 +40,10 @@ retry window with the form left open, run `COOKBOOK_TEST_RATE_WINDOW=600 python 
 
 Paste a recipe link, choose pages in several batches, drop files on the picker,
 or paste a screenshot while focused in the form. A readable link can fill in
-the recipe name; you can edit it. Check the listed pages and remove any you
-don’t want. Nothing is sent until you choose **Send for review**. The progress
+the recipe name; you can edit it. The name is optional — leave it blank and the
+card’s own name is used, with the reviewer able to name it too. Check the listed
+pages and remove any you don’t want. Nothing is sent until you choose
+**Send for review**. The progress
 bar tracks transfer, not approval. Wait for the receipt before closing the tab.
 If the server refuses the upload, you can correct it in the same tab without
 reselecting the other pages. Reloading the page discards the selection.

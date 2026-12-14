@@ -21,12 +21,26 @@ def convert(directory, manifest, key, model):
         raise Rejected from None
 
 
+def draft_title(path):
+    """The name the parser wrote into the draft's frontmatter, if readable."""
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines()[:8]:
+            if line.startswith("title:"):
+                parsed = json.loads(line[len("title:"):].strip())
+                return parsed if isinstance(parsed, str) else ""
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
 def generation(directory):
     job = directory / "generation"
-    if (job / "recipe.md").is_file():
+    recipe = job / "recipe.md"
+    if recipe.is_file():
         return {
             "status": "ready",
             "url": f"/admin/api/submissions/{directory.name}/recipe.md",
+            "title": draft_title(recipe),
         }
     if not job.is_dir():
         return None

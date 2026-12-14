@@ -29,7 +29,7 @@ Send a link, photos, or a PDF for private review. Nothing is published automatic
     </aside>
 
     <form data-upload-form method="post" action="/api/submissions" enctype="multipart/form-data">
-      <noscript><p class="cb-field-hint">Basic form: choose all files in one visit to the picker and enter a recipe name. Sending opens the receipt on a new page.</p></noscript>
+      <noscript><p class="cb-field-hint">Basic form: choose all files in one visit to the picker. Sending opens the receipt on a new page.</p></noscript>
       <label for="recipe-source">Recipe link <span>(optional)</span></label>
       <input id="recipe-source" name="source_url" type="url" pattern="[Hh][Tt][Tt][Pp][Ss]?://.+" title="Use a full http:// or https:// address" maxlength="500" placeholder="https://example.com/apple-pie" autocapitalize="none" spellcheck="false" data-source-input>
       <p class="cb-field-hint">A link is enough. If the address includes a recipe name, we’ll fill it in below.</p>
@@ -44,8 +44,9 @@ Send a link, photos, or a PDF for private review. Nothing is published automatic
       <div class="cb-selected-files" data-selected-files aria-live="polite"></div>
       <p class="cb-form-status" data-file-feedback role="status"></p>
 
-      <label for="recipe-title">Recipe name</label>
-      <input id="recipe-title" name="title" type="text" minlength="2" maxlength="120" placeholder="Grandma's apple pie" required>
+      <label for="recipe-title">Recipe name <span>(optional)</span></label>
+      <input id="recipe-title" name="title" type="text" minlength="2" maxlength="120" placeholder="Grandma's apple pie">
+      <p class="cb-field-hint">Leave this blank and we’ll use the name on the card. The reviewer can name it too.</p>
 
       <label for="recipe-notes">Notes for the reviewer <span>(optional)</span></label>
       <textarea id="recipe-notes" name="notes" rows="2" maxlength="5000" placeholder="Missing steps, family notes, or anything else that helps."></textarea>

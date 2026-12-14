@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import re
 import stat
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 class PermanentFailure(Exception):
@@ -78,6 +78,83 @@ def _json_object(text):
     return json.loads(cleaned.strip())
 
 
+# What a submission is called when nobody named it. The parser reads the real
+# name off the card; this is the last resort, not a default to aim for.
+UNTITLED = 'Untitled recipe'
+MAX_TITLE_CHARS = 120
+
+# Stems that say nothing about the recipe: a camera roll or a scanner wrote
+# them, so a submission carrying only these is better off unnamed.
+GENERIC_STEM = re.compile(r'(?:img|dsc|dscn|pxl|image|photo|picture|scan|scanned|screenshot'
+                          r'|page|doc|document|file|recipe|recipes|attachment|upload'
+                          r'|untitled|front|back|side|copy|index|print|view)'
+                          r'(?:[\s._-]*\d+)*', re.I)
+OPAQUE_LEAF = re.compile(r'[\da-f-]{16,}', re.I)
+READABLE_NAME = re.compile(r"[\w '’]+", re.UNICODE)
+
+
+def _plain_text(value, limit=MAX_TITLE_CHARS):
+    """Whitespace and link removal, for text that never becomes a rendered field."""
+    text = UNSAFE.sub(' ', value.translate(MARKUP))
+    return ' '.join(text.split())[:limit]
+
+
+def _readable_name(candidate):
+    """A name a person would recognise, or nothing at all.
+    Mirrors the browser's own link suggestion: a slug or a file name is only
+    used when it reads like words rather than an identifier.
+    """
+    name = _plain_text(candidate.replace('_', ' ').replace('-', ' '))
+    if not 2 <= len(name) <= MAX_TITLE_CHARS:
+        return ''
+    if not READABLE_NAME.fullmatch(name) or not re.search(r'[^\W\d_]{2}', name, re.UNICODE):
+        return ''
+    return name[0].upper() + name[1:]
+
+
+def _name_from_link(link):
+    if not isinstance(link, str) or not link.strip():
+        return ''
+    parsed = urlsplit(link.strip())
+    if parsed.scheme not in ('http', 'https') or not parsed.path:
+        return ''
+    leaf = unquote(parsed.path.rstrip('/').rsplit('/', 1)[-1]).strip()
+    if not leaf or OPAQUE_LEAF.fullmatch(leaf):
+        return ''
+    return _readable_name(re.sub(r'\.html?$', '', leaf, flags=re.I))
+
+
+def _name_from_file(name):
+    if not isinstance(name, str) or not name.strip():
+        return ''
+    stem = name.rsplit('.', 1)[0] if '.' in name else name
+    if GENERIC_STEM.fullmatch(stem.strip()) or OPAQUE_LEAF.fullmatch(stem.strip()):
+        return ''
+    return _readable_name(stem)
+
+
+def derived_title(manifest):
+    """The best name the submission itself offers.
+
+    Names a draft the model left unnamed and labels a submission in the review
+    queue before any draft exists. It never overrides a name a person wrote.
+    """
+    if not isinstance(manifest, dict):
+        return ''
+    given = manifest.get('title')
+    if isinstance(given, str) and _plain_text(given):
+        return _plain_text(given)
+    candidate = _name_from_link(manifest.get('source_url'))
+    if candidate:
+        return candidate
+    for item in manifest.get('files') or []:
+        if isinstance(item, dict):
+            candidate = _name_from_file(item.get('original_name'))
+            if candidate:
+                return candidate
+    return ''
+
+
 def _message(output):
     """The assistant message, wherever a thinking model left it.
 
@@ -91,7 +168,7 @@ def _message(output):
     raise ConnectionError('OpenRouter returned no message.')
 
 
-def _recipe(result):
+def _recipe(result, fallback=''):
     if not isinstance(result, dict) or 'output' not in result or result.get('status') == 'failed':
         raise ConnectionError('OpenRouter returned no usable response.')
     output = result['output']
@@ -110,12 +187,12 @@ def _recipe(result):
         raise PermanentFailure('No complete recipe was found in the submission.')
     if not isinstance(data, dict):
         raise PermanentFailure('The provider returned no readable recipe.')
-    title = data.get('title')
-    if not isinstance(title, str):
-        raise PermanentFailure('The provider returned no usable recipe title.')
-    title = _clean(title, 120)
+    # A model that transcribes the card but cannot name it has not failed: the
+    # name is optional everywhere, so fall back and keep the recipe.
+    raw_title = data.get('title')
+    title = _clean(raw_title, MAX_TITLE_CHARS) if isinstance(raw_title, str) else ''
     if len(title) < 2:
-        raise PermanentFailure('The provider returned no usable recipe title.')
+        title = fallback or UNTITLED
     tags = data.get('tags', [])
     if tags is None:
         tags = []
@@ -269,4 +346,4 @@ def generate_recipe(directory: Path, manifest: dict, api_key: str, model: str) -
         payload['max_tool_calls'] = 1
     result = _post(payload, api_key)
     _require_fetch(result.get('output', []) if isinstance(result, dict) else [], link)
-    return _render(_recipe(result))
+    return _render(_recipe(result, derived_title(manifest)))

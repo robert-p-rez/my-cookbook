@@ -215,9 +215,8 @@ def test_an_unreadable_envelope_is_retryable(raw, tmp_path, upload, provider, co
     {'title': 'Empty', 'tags': [], 'ingredients': [], 'instructions': ['Mix.']},
     {'title': 'Wrong shape', 'tags': 'breakfast', 'ingredients': ['a'], 'instructions': ['b']},
     {'title': 'Bad item', 'tags': [], 'ingredients': [{'text': 'a'}], 'instructions': ['b']},
-    {'title': '   ', 'tags': [], 'ingredients': ['a'], 'instructions': ['b']},
     {'title': 'x' * 400, 'tags': [], 'ingredients': ['a'], 'instructions': ['b']},
-], ids=['missing-sections', 'empty-ingredients', 'tags-not-a-list', 'non-text-item', 'blank-title', 'long-title'])
+], ids=['missing-sections', 'empty-ingredients', 'tags-not-a-list', 'non-text-item', 'long-title'])
 def test_an_incomplete_recipe_is_permanent(recipe, tmp_path, upload, provider, converter):
     provider.respond(recipe=recipe)
     with pytest.raises(converter.PermanentFailure):
@@ -234,6 +233,59 @@ def test_missing_tags_become_an_empty_list(tmp_path, upload, provider, converter
     provider.respond(recipe={'title': 'Corn cakes', 'ingredients': ['1 cup cornmeal'],
                              'instructions': ['Mix well.']})
     assert 'tags: []' in converter.generate_recipe(tmp_path, upload, KEY, MODEL)
+
+
+# Nothing requires the submitter to name the recipe: the card usually carries its
+# own name, and when the model returns none the submission is still worth
+# rendering rather than failing on a missing field.
+
+def test_a_recipe_the_submitter_did_not_name_is_named_from_the_card(tmp_path, upload, provider, converter):
+    upload['title'] = ''
+    provider.respond(recipe={'title': "Nana's corn cakes", 'tags': [], 'ingredients': ['1 cup cornmeal'],
+                             'instructions': ['Mix well.']})
+    assert converter.generate_recipe(tmp_path, upload, KEY, MODEL).startswith(
+        '---\ntitle: "Nana\'s corn cakes"')
+
+
+def test_a_recipe_the_model_left_unnamed_keeps_the_submitter_title(tmp_path, upload, provider, converter):
+    provider.respond(recipe={'tags': [], 'ingredients': ['1 cup cornmeal'], 'instructions': ['Mix well.']})
+    assert 'title: "Family recipe"' in converter.generate_recipe(tmp_path, upload, KEY, MODEL)
+
+
+def test_a_recipe_with_no_name_anywhere_is_still_rendered(tmp_path, upload, provider, converter):
+    upload['title'] = ''
+    upload['files'][0]['original_name'] = 'IMG_0042.HEIC'   # a camera name says nothing
+    provider.respond(recipe={'tags': [], 'ingredients': ['1 cup cornmeal'], 'instructions': ['Mix well.']})
+    md = converter.generate_recipe(tmp_path, upload, KEY, MODEL)
+    assert md.startswith('---\ntitle: "Untitled recipe"')
+    assert '- 1 cup cornmeal' in md and '1. Mix well.' in md
+
+
+def test_an_unnamed_link_submission_takes_its_name_from_the_address(tmp_path, provider, converter):
+    provider.respond(items=[_fetched()], recipe={'tags': [], 'ingredients': ['1 cup cornmeal'],
+                                                 'instructions': ['Mix well.']})
+    md = converter.generate_recipe(tmp_path, dict(_link_manifest(), title=''), KEY, MODEL)
+    assert md.startswith('---\ntitle: "Corn cakes"')
+
+
+@pytest.mark.parametrize('manifest,expected', [
+    ({'title': 'Family recipe', 'files': [{'original_name': 'nanas-scones.jpg'}]}, 'Family recipe'),
+    ({'files': [{'original_name': 'nanas-scones.jpg'}]}, 'Nanas scones'),
+    ({'files': [{'original_name': 'Nana’s scones.JPG'}]}, 'Nana’s scones'),
+    ({'files': [{'original_name': 'IMG_0042.HEIC'}]}, ''),
+    ({'files': [{'original_name': 'scan.pdf'}, {'original_name': 'page-2.jpg'}]}, ''),
+    ({'files': [{'original_name': 'page-2.jpg'}, {'original_name': 'sourdough-starter.pdf'}]}, 'Sourdough starter'),
+    ({'source_url': 'https://recipes.example.com/the-best-corn-cakes'}, 'The best corn cakes'),
+    ({'source_url': 'https://recipes.example.com/potato-soup.html'}, 'Potato soup'),
+    ({'source_url': 'https://recipes.example.com/8875fee5-1caa-468e-958e-c0ef8578549a/'}, ''),
+    ({'source_url': 'https://recipes.example.com/?recipe=12345'}, ''),
+    ({'source_url': 'ftp://recipes.example.com/pie'}, ''),
+    ({}, ''),
+], ids=['submitter-title-wins', 'from-the-file-name', 'unicode-file-name', 'camera-name',
+        'all-generic-file-names', 'first-readable-file-name', 'from-the-link', 'link-with-suffix',
+        'opaque-link-id', 'link-query-only', 'not-a-web-link', 'nothing-at-all'])
+def test_a_derived_name_only_ever_comes_from_something_readable(manifest, expected, converter):
+    assert converter.derived_title(manifest) == expected
 
 
 def test_model_markup_and_links_are_stripped_from_the_markdown(tmp_path, upload, provider, converter):
