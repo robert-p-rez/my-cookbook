@@ -104,20 +104,40 @@
       const list = document.createElement("ul");
       files.forEach((file, index) => {
         const item = document.createElement("li");
+        const actions = makeElement("span", "cb-selected-files__actions");
+        if (files.length > 1) {
+          for (const [direction, delta] of [["up", -1], ["down", 1]]) {
+            const next = index + delta;
+            const move = makeElement("button", "cb-link-button", direction === "up" ? "Up" : "Down");
+            move.type = "button";
+            move.dataset.move = direction;
+            move.setAttribute("aria-label", `Move ${file.name} ${direction}`);
+            move.disabled = next < 0 || next >= files.length;
+            move.addEventListener("click", () => {
+              [files[index], files[next]] = [files[next], files[index]];
+              describeSelection();
+              const row = selectedFiles.querySelectorAll("li")[next];
+              (row.querySelector(`[data-move="${direction}"]:enabled`) || row.querySelector("[data-move]:enabled")).focus();
+            });
+            actions.append(move);
+          }
+        }
         const remove = makeElement("button", "cb-link-button", "Remove");
         remove.type = "button";
+        remove.dataset.remove = "";
         remove.setAttribute("aria-label", `Remove ${file.name}`);
         remove.addEventListener("click", () => {
           files.splice(index, 1);
           describeSelection();
-          const remaining = selectedFiles.querySelectorAll("button");
+          const remaining = selectedFiles.querySelectorAll("[data-remove]");
           (remaining[index] || remaining[index - 1] || fileInput).focus();
         });
+        actions.append(remove);
         item.append(
           makeElement("span", "cb-selected-files__kind", isPdf(file) ? "PDF" : "Photo"),
           makeElement("span", "cb-selected-files__name", file.name),
           makeElement("span", "cb-selected-files__size", formatBytes(file.size)),
-          remove,
+          actions,
         );
         list.append(item);
       });

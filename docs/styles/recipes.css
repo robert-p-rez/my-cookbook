@@ -1367,6 +1367,13 @@
   padding: 0.4rem 0.6rem;
 }
 
+.cb-selected-files__actions { display: inline-flex; align-items: center; gap: .35rem; }
+.cb-selected-files__actions button:disabled { cursor: default; }
+@media (max-width: 36rem) {
+  .cb-selected-files li:has([data-move]) { flex-wrap: wrap; }
+  .cb-selected-files__actions:has([data-move]) { flex-basis: 100%; justify-content: flex-end; }
+}
+
 .cb-selected-files__kind {
   background: var(--cb-hero-bg);
   border-radius: 0.3rem;

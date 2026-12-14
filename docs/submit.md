@@ -32,7 +32,7 @@ Send a link, photos, or a PDF for private review. Nothing is published automatic
       <noscript><p class="cb-field-hint">Basic form: choose all files in one visit to the picker. Sending opens the receipt on a new page.</p></noscript>
       <label for="recipe-source">Recipe link <span>(optional)</span></label>
       <input id="recipe-source" name="source_url" type="url" pattern="[Hh][Tt][Tt][Pp][Ss]?://.+" title="Use a full http:// or https:// address" maxlength="500" placeholder="https://example.com/apple-pie" autocapitalize="none" spellcheck="false" data-source-input>
-      <p class="cb-field-hint">A link is enough. If the address includes a recipe name, we’ll fill it in below.</p>
+      <p class="cb-field-hint">You can send just a link. If the page needs a login or hides the recipe, attach a photo or a PDF that shows the ingredients and steps.</p>
 
       <label class="cb-file-picker" for="recipe-files" data-file-picker>
         <span class="cb-file-picker__icon" aria-hidden="true">＋</span>
@@ -40,7 +40,7 @@ Send a link, photos, or a PDF for private review. Nothing is published automatic
         <span>JPEG, PNG, WebP, or PDF · up to 20 files · 15 MB per photo · 25 MB per PDF · 90 MB total</span>
       </label>
       <input class="cb-visually-hidden" id="recipe-files" name="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple data-file-input>
-      <p class="cb-field-hint">Add pages together or one at a time, or paste a screenshot while a field is selected. Pages are sent in the order shown.</p>
+      <p class="cb-field-hint">Add pages together or one at a time, or paste a screenshot. Use Up and Down to put them in reading order before sending.</p>
       <div class="cb-selected-files" data-selected-files aria-live="polite"></div>
       <p class="cb-form-status" data-file-feedback role="status"></p>
 

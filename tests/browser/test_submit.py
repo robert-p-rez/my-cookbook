@@ -27,6 +27,28 @@ def test_second_picker_visit_adds_pages_in_order(page, cookbook):
     expect(page.locator("[data-selected-files] li")).to_have_count(0)
 
 
+def test_pages_can_be_reordered_without_reselecting_them(page, cookbook):
+    page.set_viewport_size({'width': 320, 'height': 740})
+    page.locator('[data-file-input]').set_input_files([
+        attachment('back.jpg', image_bytes('blue'), 'image/jpeg'),
+        attachment('front.jpg', image_bytes('red'), 'image/jpeg'),
+        attachment('notes.pdf', pdf_bytes(), 'application/pdf'),
+    ])
+    up = page.get_by_role('button', name='Move front.jpg up', exact=True)
+    expect(up).to_be_visible(timeout=1500)
+    up.focus()
+    page.keyboard.press('Enter')
+    down = page.get_by_role('button', name='Move front.jpg down', exact=True)
+    expect(down).to_be_focused()
+    page.get_by_role('button', name='Move back.jpg down', exact=True).click()
+    assert page.evaluate('document.documentElement.scrollWidth') <= 320
+    receipt = send(page)
+    directory = cookbook / receipt['id']
+    files = json.loads((directory / 'manifest.json').read_text())['files']
+    assert [item['original_name'] for item in files] == ['front.jpg', 'notes.pdf', 'back.jpg']
+    assert (directory / files[0]['filename']).read_bytes() == image_bytes('red')
+
+
 def test_a_submission_without_a_recipe_name_is_never_blocked(page, cookbook):
     name = page.get_by_label("Recipe name")
     assert not name.evaluate("el => el.required"), "the name is still a required field"
