@@ -35,10 +35,11 @@ class StubProvider:
     def payload(self):
         return json.loads(self.connection.request.call_args.kwargs['body'])
 
-    def respond(self, recipe=RECIPE, items=(), status=200, raw=None):
+    def respond(self, recipe=RECIPE, items=(), trailing=(), status=200, raw=None, text=None):
         message = {'type': 'message', 'role': 'assistant', 'status': 'completed',
-                   'content': [{'type': 'output_text', 'text': json.dumps(recipe)}]}
-        body = {'status': 'completed', 'output': [*items, message]}
+                   'content': [{'type': 'output_text',
+                                'text': json.dumps(recipe) if text is None else text}]}
+        body = {'status': 'completed', 'output': [*items, message, *trailing]}
         reply = StubReply(json.dumps(body).encode() if raw is None else raw)
         reply.status = status
         self.connection.getresponse.return_value = reply
@@ -297,3 +298,29 @@ def test_a_completed_reply_without_a_message_is_retryable(tmp_path, upload, prov
     with pytest.raises(Exception) as caught:
         converter.generate_recipe(tmp_path, upload, KEY, MODEL)
     assert not isinstance(caught.value, converter.PermanentFailure)
+
+
+# Observed live against OpenRouter with a thinking model: the reply interleaves
+# reasoning items around the message, and the JSON arrives inside a Markdown
+# fence. Both are presentation details of a usable recipe.
+
+REASONING = {'type': 'reasoning', 'status': 'completed',
+             'content': [{'type': 'reasoning_text', 'text': 'Working through the card.'}]}
+
+
+def test_a_reasoning_item_after_the_message_still_yields_the_recipe(tmp_path, upload, provider, converter):
+    provider.respond(items=[REASONING], trailing=[REASONING])
+    md = converter.generate_recipe(tmp_path, upload, KEY, MODEL)
+    assert md.startswith('---\ntitle: "Corn cakes"')
+    assert '1. Mix well.' in md
+
+
+def test_a_fenced_json_reply_still_yields_the_recipe(tmp_path, upload, provider, converter):
+    provider.respond(text='```json\n' + json.dumps(RECIPE) + '\n```')
+    assert 'title: "Corn cakes"' in converter.generate_recipe(tmp_path, upload, KEY, MODEL)
+
+
+def test_a_reply_with_no_json_at_all_is_still_permanent(tmp_path, upload, provider, converter):
+    provider.respond(text='I could not read that card clearly enough.')
+    with pytest.raises(converter.PermanentFailure):
+        converter.generate_recipe(tmp_path, upload, KEY, MODEL)

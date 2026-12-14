@@ -69,20 +69,41 @@ def _items(raw, limit=MAX_ITEM_CHARS):
     return items
 
 
+def _json_object(text):
+    """Parse the reply as JSON, tolerating the Markdown fence a model may add."""
+    cleaned = text.strip()
+    if cleaned.startswith('```'):
+        cleaned = re.sub(r'^```[A-Za-z0-9_+-]*[ \t]*\r?\n?', '', cleaned, count=1)
+        cleaned = re.sub(r'```[ \t]*$', '', cleaned, count=1)
+    return json.loads(cleaned.strip())
+
+
+def _message(output):
+    """The assistant message, wherever a thinking model left it.
+
+    A reasoning reply interleaves ``reasoning`` items around the message, so the
+    message is not reliably last — taking ``output[-1]`` read a reasoning item
+    and threw away every usable draft.
+    """
+    for item in reversed(output):
+        if isinstance(item, dict) and item.get('type') == 'message':
+            return item
+    raise ConnectionError('OpenRouter returned no message.')
+
+
 def _recipe(result):
     if not isinstance(result, dict) or 'output' not in result or result.get('status') == 'failed':
         raise ConnectionError('OpenRouter returned no usable response.')
     output = result['output']
     if not isinstance(output, list) or not output:
         raise ConnectionError('OpenRouter returned no message.')
-    message = output[-1]
-    if (not isinstance(message, dict) or message.get('type') != 'message'
-            or not isinstance(message.get('content'), list)):
+    message = _message(output)
+    if not isinstance(message.get('content'), list):
         raise ConnectionError('OpenRouter returned no message.')
     texts = [part.get('text') for part in message['content']
              if isinstance(part, dict) and part.get('type') == 'output_text']
     try:
-        data = json.loads(next(text for text in texts if isinstance(text, str)))
+        data = _json_object(next(text for text in texts if isinstance(text, str)))
     except (StopIteration, ValueError) as exc:
         raise PermanentFailure('The provider returned no readable recipe.') from exc
     if data is None:
