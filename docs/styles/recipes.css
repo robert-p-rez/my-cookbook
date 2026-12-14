@@ -124,6 +124,18 @@
   max-width: 76rem;
 }
 
+.md-typeset .cb-recipe-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1.4rem;
+  padding: .75rem 0;
+  margin: 1rem 0;
+  border-block: 1px solid var(--cb-line);
+  break-inside: avoid;
+}
+.md-typeset .cb-recipe-details dt { margin: 0; font-size: .75em; color: var(--cb-ink-soft); }
+.md-typeset .cb-recipe-details dd { margin: 0; font-weight: 600; }
+
 .cb-check-tools {
   align-items: center;
   display: flex;

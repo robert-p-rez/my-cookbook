@@ -36,6 +36,14 @@ python -m pytest -q tests/browser --browser chromium --browser firefox --browser
 Only Chromium runs the bandwidth-shaped test. To exercise the full ten-minute
 retry window with the form left open, run `COOKBOOK_TEST_RATE_WINDOW=600 python -m pytest -q tests/browser -k retry_after_rate`.
 
+## Cooking from a recipe
+
+Tap an ingredient to check it off. Progress stays in that browser tab for that
+recipe, including after a refresh. **Reset checklist** clears it for next time.
+Use **Method** to jump to the steps or **Print recipe** for just the open page;
+check marks and buttons stay off the printout. When a recipe includes cooking
+times or a yield, they appear below its title, including without JavaScript.
+
 ## Sending a recipe
 
 Paste a recipe link, choose pages in several batches, drop files on the picker,

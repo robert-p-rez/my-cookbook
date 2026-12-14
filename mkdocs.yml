@@ -36,9 +36,9 @@ theme:
     - search.suggest           # Search auto-complete
     - search.highlight         # Highlights search terms
 
-# Stamps the footer with the current year and the deploying commit.
 hooks:
   - hooks/build_stamp.py
+  - hooks/recipe_details.py
 
 # Plugins allow the specific "Search" and "Print All" logic
 plugins:

@@ -1,6 +1,7 @@
 """Use actual recipe pages at the kitchen counter."""
 from urllib.parse import urljoin, urlsplit
 
+import pytest
 from playwright.sync_api import expect
 
 
@@ -65,3 +66,19 @@ def test_every_recipe_opens_with_a_title_readable_ingredients_and_method(page, c
         if ':contentReference[' in content or 'oaicite:' in content or '\ntitle:' in content:
             problems.append(f'{path}: raw metadata or citation in recipe')
     assert not problems, '\n'.join(problems)
+
+
+@pytest.mark.browser_context_args(java_script_enabled=False)
+def test_recipe_details_work_without_scripts_and_never_guess_times(page, cookbook):
+    page.goto(urljoin(page.url, '/recipes/mains/parm_turnips/'))
+    details = page.locator('article dl[aria-label="Recipe details"]')
+    expect(details).to_be_visible(timeout=1500)
+    assert dict(zip(details.locator('dt').all_inner_texts(), details.locator('dd').all_inner_texts())) == {
+        'Prep': '15 minutes', 'Cook': '1 hour 15 minutes', 'Additional time': '15 minutes',
+        'Total': '1 hour 45 minutes', 'Servings': '6',
+    }
+    page.goto(urljoin(page.url, '/recipes/baking/mg2/'))
+    expect(details).to_contain_text('14–16 muffins')
+    page.goto(urljoin(page.url, '/recipes/mains/002_meatloaf/'))
+    expect(details).to_have_count(0)
+    expect(page.get_by_role('heading', name='Ingredients', exact=True)).to_be_visible()
