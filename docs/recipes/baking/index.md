@@ -21,6 +21,7 @@ slow mornings, shared tables, and keeping something good on the counter.
   <a href="Sweet%20Potato%20Coffee%20Cake/">Sweet Potato Coffee Cake</a>
   <a href="carrot_pancake/">Carrot Cake Pancakes</a>
   <a href="mg2/">Morning Glory Muffins</a>
+  <a href="oat_milk_chocolate_pudding/">Oat Milk Chocolate Pudding</a>
   <a href="raspberry_jam/">Easy Raspberry Jam</a>
   <a href="waffles/">Classic Waffles</a>
   <a href="zucchini_or_banana_bread/">Zucchini or Banana Bread</a>
