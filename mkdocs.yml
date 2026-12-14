@@ -61,6 +61,7 @@ extra_css:
 
 extra_javascript:
   - javascripts/uploads.js
+  - javascripts/kitchen.js
 
 extra:
   generator: false
