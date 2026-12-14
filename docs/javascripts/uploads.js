@@ -370,6 +370,7 @@
   const accessIdentity = root.querySelector("[data-access-identity]");
   const reviewQueue = root.querySelector("[data-review-queue]");
   const queueStatus = root.querySelector("[data-queue-status]");
+  let sessionInfo = { email: "", can_publish: false, publish_ready: false };
 
   function showAccessRequired(message = "Cloudflare Access authentication is required.") {
     if (!authPanel || !privatePanel) return;
@@ -378,13 +379,18 @@
     setStatus(authStatus, message, "error");
   }
 
-  function showPrivatePanel(email = "") {
+  function showPrivatePanel(session = {}) {
     if (!authPanel || !privatePanel) return;
     authPanel.hidden = true;
     privatePanel.hidden = false;
+    sessionInfo = {
+      email: session.email || "",
+      can_publish: Boolean(session.can_publish),
+      publish_ready: Boolean(session.publish_ready),
+    };
     if (accessIdentity) {
-      accessIdentity.textContent = email
-        ? `Signed in with Cloudflare Access as ${email}`
+      accessIdentity.textContent = sessionInfo.email
+        ? `Signed in with Cloudflare Access as ${sessionInfo.email}`
         : "Signed in with Cloudflare Access";
     }
     loadQueue();
@@ -593,12 +599,80 @@
       const generation = submission.generation;
       if (generation?.status === "ready" &&
           generation.url === `/admin/api/submissions/${encodeURIComponent(submission.id)}/recipe.md`) {
+        const actions = makeElement("div", "cb-draft-actions");
         const link = makeElement("a", "md-button", "Download Markdown draft");
         link.href = generation.url;
         link.download = "recipe.md";
-        const draft = makeElement("p", "", "Markdown draft ready. ");
-        draft.append(link);
-        card.append(draft);
+        const preview = makeElement("a", "md-button", "Preview draft");
+        preview.href = `/admin/api/submissions/${encodeURIComponent(submission.id)}/preview`;
+        preview.target = "_blank";
+        preview.rel = "noopener";
+        actions.append(link, preview);
+        card.append(actions);
+
+        const publication = submission.publication;
+        if (publication) {
+          const shortCommit = String(publication.commit || "").slice(0, 7);
+          const published = makeElement("p", "cb-publication", "Published: ");
+          const liveLink = makeElement("a", "", publication.url || "");
+          liveLink.href = publication.url || "#";
+          liveLink.target = "_blank";
+          liveLink.rel = "noopener";
+          published.append(liveLink, ` · commit ${shortCommit}`);
+          card.append(published);
+        } else if (sessionInfo.can_publish) {
+          const category = document.createElement("select");
+          category.setAttribute("aria-label", "Recipe category");
+          for (const [value, label] of [
+            ["baking", "Baking & Sweets"],
+            ["mains", "Weeknight Mains"],
+            ["apps", "Apps & Sides"],
+          ]) {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = label;
+            category.append(option);
+          }
+          const publish = makeElement("button", "md-button md-button--primary", "Publish to site");
+          publish.type = "button";
+          publish.disabled = !sessionInfo.publish_ready;
+          publish.addEventListener("click", async () => {
+            if (!window.confirm(
+              `Publish “${submission.title}” to the live cookbook? This commits the draft to the repository; the site rebuilds in a few minutes.`,
+            )) return;
+            publish.disabled = true;
+            category.disabled = true;
+            const response = await request(
+              `/admin/api/submissions/${encodeURIComponent(submission.id)}/publish`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ category: category.value }),
+              },
+            );
+            if (!response.ok) {
+              setStatus(queueStatus, await errorMessage(response), "error");
+              publish.disabled = false;
+              category.disabled = false;
+              return;
+            }
+            const body = await response.json();
+            await loadQueue();
+            setStatus(
+              queueStatus,
+              `Published “${submission.title}” in commit ${String(body.commit).slice(0, 7)}. The site rebuilds in a few minutes.`,
+              "success",
+            );
+          });
+          actions.append(category, publish);
+          if (!sessionInfo.publish_ready) {
+            card.append(makeElement(
+              "p",
+              "cb-publication-hint",
+              "Publishing needs a GitHub token configured on the upload service.",
+            ));
+          }
+        }
       } else if (["queued", "processing", "failed"].includes(generation?.status)) {
         const hint = generation.status === "failed" ? " Review the originals below." : "";
         card.append(makeElement("p", "", `Markdown draft: ${generation.status}.${hint}`));
@@ -665,7 +739,7 @@
       })
       .then((session) => {
         if (!session) return;
-        if (session.authenticated) showPrivatePanel(session.email);
+        if (session.authenticated) showPrivatePanel(session);
         else showAccessRequired();
       })
       .catch(() => {

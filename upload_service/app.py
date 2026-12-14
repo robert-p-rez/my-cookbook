@@ -23,12 +23,19 @@ path to remember:
 
     GET    /admin/api/session
     GET    /admin/api/submissions
+    GET    /admin/api/submissions/{id}/preview
+    POST   /admin/api/submissions/{id}/publish
     GET    /admin/api/submissions/{id}/files/{filename}
     DELETE /admin/api/submissions/{id}/files/{filename}
     DELETE /admin/api/submissions/{id}
     GET    /admin/api/submitters
     POST   /admin/api/submitters/{guid}/deny
     POST   /admin/api/submitters/{guid}/allow
+
+Publishing a draft commits it to the site repository through GitHub's API. It
+is restricted to the single owner address (``PUBLISH_ADMIN_EMAIL``) and needs a
+``GITHUB_TOKEN`` on this service; without the token the review page still shows
+the draft and the preview, but has no publish control.
 
 Everyone who submits is recorded as a submitter with a GUID, and can be denied
 after the fact — denying also deletes everything they sent. That is the model:
@@ -69,12 +76,16 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel
 from pypdf import PdfReader
+from starlette.concurrency import run_in_threadpool
 
 from .converter import UNTITLED, derived_title
 from .jobs import Worker, generation
+from .preview import render_preview
+from .publishing import CATEGORIES, DEFAULT_API, DEFAULT_BRANCH, DEFAULT_REPO, GitHubPublisher, PublishError
 
 
 MAX_FILES = 20
@@ -110,6 +121,11 @@ class Settings:
     lan_submitter_email: str = "home@local"
     openrouter_api_key: str = field(default="", repr=False)
     openrouter_model: str = "google/gemini-3.5-flash"
+    publish_admin: str = "robertjasonperez@gmail.com"
+    github_token: str = field(default="", repr=False)
+    github_repo: str = DEFAULT_REPO
+    github_branch: str = DEFAULT_BRANCH
+    github_api_base: str = DEFAULT_API
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -130,6 +146,8 @@ class Settings:
             allowed_origins=origins,
             openrouter_api_key=os.environ.get("OPENROUTER_API_KEY", "").strip(),
             openrouter_model=os.environ.get("OPENROUTER_MODEL") or cls.openrouter_model,
+            publish_admin=os.environ.get("PUBLISH_ADMIN_EMAIL", "robertjasonperez@gmail.com").strip().lower(),
+            github_token=os.environ.get("GITHUB_TOKEN", "").strip(),
             submissions_per_window=int(os.environ.get("SUBMISSIONS_PER_WINDOW", "5")),
             rate_limit_window_seconds=int(
                 os.environ.get("RATE_LIMIT_WINDOW_SECONDS", "600")
@@ -147,6 +165,10 @@ class Settings:
 class AccessIdentity:
     email: str
     subject: str
+
+
+class PublishRequest(BaseModel):
+    category: str
 
 
 @dataclass
@@ -802,7 +824,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def session_status(
         identity: AccessIdentity = Depends(require_admin_identity),
     ) -> dict[str, str | bool]:
-        return {"authenticated": True, "email": identity.email}
+        return {
+            "authenticated": True,
+            "email": identity.email,
+            "can_publish": identity.email.strip().lower()
+            == settings.publish_admin.strip().lower(),
+            "publish_ready": bool(settings.github_token),
+        }
 
     @app.get("/admin/api/submissions")
     async def list_submissions(
@@ -832,6 +860,100 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             path, media_type="text/markdown", filename="recipe.md",
             headers={"Content-Security-Policy": "sandbox"},
         )
+
+    @app.get("/admin/api/submissions/{submission_id}/preview")
+    async def preview_recipe(
+        submission_id: str, _: AccessIdentity = Depends(require_admin_identity),
+    ) -> HTMLResponse:
+        """Read the Markdown draft as a plain page; never runs draft content."""
+        path = submission_directory(submission_id) / "generation" / "recipe.md"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Recipe Markdown not available")
+        try:
+            markdown = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            raise HTTPException(
+                status_code=404, detail="Recipe Markdown not available"
+            ) from None
+        return HTMLResponse(
+            render_preview(markdown),
+            headers={
+                "Content-Security-Policy": (
+                    "default-src 'none'; style-src 'unsafe-inline'; "
+                    "img-src 'self' data:; frame-ancestors 'none'"
+                ),
+            },
+        )
+
+    @app.post("/admin/api/submissions/{submission_id}/publish")
+    async def publish_recipe(
+        submission_id: str,
+        request: Request,
+        body: PublishRequest,
+        identity: AccessIdentity = Depends(require_admin_identity),
+    ) -> dict[str, Any]:
+        """Commit the draft to the site repository — owner only."""
+        verify_origin(request)
+        email = identity.email.strip().lower()
+        if email != settings.publish_admin.strip().lower():
+            raise HTTPException(
+                status_code=403,
+                detail="Only the cookbook owner can publish recipes",
+            )
+        if body.category not in CATEGORIES:
+            raise HTTPException(
+                status_code=422, detail="Category must be baking, mains or apps"
+            )
+        manifest = load_manifest(submission_id)
+        if manifest.get("publication"):
+            raise HTTPException(
+                status_code=409, detail="This submission has already been published"
+            )
+        draft = submission_directory(submission_id) / "generation" / "recipe.md"
+        if not draft.is_file():
+            raise HTTPException(
+                status_code=409, detail="There is no Markdown draft to publish yet"
+            )
+        if not settings.github_token:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Publishing is not configured: add a GitHub token to "
+                    "the upload service"
+                ),
+            )
+        try:
+            markdown = draft.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            raise HTTPException(
+                status_code=409, detail="The Markdown draft is not readable"
+            ) from None
+        publisher = GitHubPublisher(
+            token=settings.github_token,
+            repo=settings.github_repo,
+            branch=settings.github_branch,
+            api_base=settings.github_api_base,
+        )
+        try:
+            result = await run_in_threadpool(
+                publisher.publish, markdown, body.category, display_title(manifest)
+            )
+        except PublishError as error:
+            raise HTTPException(status_code=error.status_code, detail=error.detail) from None
+        manifest["publication"] = {
+            "commit": result["commit"],
+            "path": result["path"],
+            "url": result["url"],
+            "category": body.category,
+            "published_by": email,
+            "published_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        save_manifest(manifest)
+        return {
+            **result,
+            "publication": manifest["publication"],
+            "submission": admin_manifest(manifest),
+        }
 
     @app.get("/admin/api/submitters")
     async def list_submitters(

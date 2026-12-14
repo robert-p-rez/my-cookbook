@@ -8,6 +8,7 @@ from PIL import Image
 from pypdf import PdfWriter
 
 from upload_service.app import SUBMITTER_COOKIE, Settings, create_app
+from upload_service.tests.github_stub import serve_stub
 
 
 ORIGIN = "https://cook.perezdev.com"
@@ -736,7 +737,12 @@ def test_admin_routes_accept_the_access_identity(tmp_path) -> None:
 
     session = client.get("/admin/api/session")
     assert session.status_code == 200
-    assert session.json() == {"authenticated": True, "email": ADMIN_EMAIL}
+    assert session.json() == {
+        "authenticated": True,
+        "email": ADMIN_EMAIL,
+        "can_publish": False,
+        "publish_ready": False,
+    }
 
 
 def test_review_queue_flow(tmp_path) -> None:
@@ -792,3 +798,246 @@ def test_unknown_or_malformed_submission_is_404(tmp_path) -> None:
         ).status_code
         == 404
     )
+
+
+# --- previewing and publishing a reviewed draft ---------------------------
+
+PUBLISHER_EMAIL = "robertjasonperez@gmail.com"
+
+PUBLISH_INDEXES = {
+    "docs/recipes/baking/index.md": """---
+title: Baking & Sweets
+---
+
+# Baking & Sweets
+
+<div class="cb-link-list">
+  <a href="apple_muffins/">Apple Muffins</a>
+</div>
+""",
+    "docs/recipes/mains/index.md": """---
+title: Weeknight Mains
+---
+
+# Weeknight Mains
+
+<div class="cb-link-list">
+  <a href="chili/">Easy Homemade Chili</a>
+</div>
+""",
+    "docs/recipes/apps/index.md": """---
+title: Apps & Sides
+---
+
+# Apps & Sides
+
+<div class="cb-link-list">
+  <a href="rad_salad/">Rad Salad</a>
+</div>
+""",
+    "docs/recipes/index.md": """---
+title: Browse Recipes
+---
+
+# Browse Recipes
+
+<div class="cb-link-list">
+  <a href="baking/">Baking &amp; Sweets · 1 recipes</a>
+  <a href="mains/">Weeknight Mains · 1 recipes</a>
+  <a href="apps/">Apps &amp; Sides · 1 recipes</a>
+  <a href="../tags/">Browse by Tag</a>
+</div>
+""",
+}
+
+DRAFT = """---
+title: "Oat Milk Chocolate Pudding"
+tags: ["dessert", "chocolate"]
+---
+
+# Oat Milk Chocolate Pudding
+
+## Ingredients
+
+- 1 cup oat milk
+- 2 tablespoons cocoa
+
+## Instructions
+
+1. Stir everything together.
+2. Chill until set.
+"""
+
+
+def ready_draft(tmp_path, title: str = "Pudding card") -> dict:
+    """A submission whose automatic draft is finished."""
+    receipt = submit(public_client(tmp_path), title=title).json()
+    generation = tmp_path / receipt["id"] / "generation"
+    generation.mkdir(parents=True)
+    (generation / "recipe.md").write_text(DRAFT, encoding="utf-8")
+    return receipt
+
+
+def owner_client(tmp_path, api: str | None = None, **overrides):
+    settings = {
+        "publish_admin": PUBLISHER_EMAIL,
+        "github_token": "test-token" if api else "",
+    }
+    if api:
+        settings["github_api_base"] = api
+    settings.update(overrides)
+    return identified_client(tmp_path, PUBLISHER_EMAIL, **settings)
+
+
+def test_session_tells_the_owner_they_can_publish(tmp_path) -> None:
+    owner = owner_client(tmp_path)
+    session = owner.get("/admin/api/session").json()
+
+    assert session["can_publish"] is True
+    assert session["publish_ready"] is False
+    assert session["email"] == PUBLISHER_EMAIL
+
+
+def test_preview_requires_admin_identity(tmp_path) -> None:
+    receipt = ready_draft(tmp_path)
+
+    response = public_client(tmp_path).get(
+        f"/admin/api/submissions/{receipt['id']}/preview"
+    )
+
+    assert response.status_code == 401
+
+
+def test_preview_renders_the_draft_and_blocks_active_content(tmp_path) -> None:
+    receipt = ready_draft(tmp_path)
+    draft = tmp_path / receipt["id"] / "generation" / "recipe.md"
+    draft.write_text(DRAFT + "\n- <script>alert(1)</script>\n", encoding="utf-8")
+
+    response = admin_client(tmp_path).get(
+        f"/admin/api/submissions/{receipt['id']}/preview"
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "default-src 'none'" in response.headers["content-security-policy"]
+    assert "Oat Milk Chocolate Pudding" in response.text
+    assert "<li>1 cup oat milk</li>" in response.text
+    assert "<script>alert(1)</script>" not in response.text
+    assert "&lt;script&gt;" in response.text
+
+
+def test_preview_is_404_when_no_draft_exists(tmp_path) -> None:
+    receipt = submit(public_client(tmp_path)).json()
+
+    response = admin_client(tmp_path).get(
+        f"/admin/api/submissions/{receipt['id']}/preview"
+    )
+
+    assert response.status_code == 404
+
+
+def test_publish_rejects_anonymous_and_other_admin_callers(tmp_path) -> None:
+    receipt = ready_draft(tmp_path)
+    with serve_stub(PUBLISH_INDEXES) as (state, api):
+        body = {"category": "baking"}
+
+        anonymous = public_client(tmp_path).post(
+            f"/admin/api/submissions/{receipt['id']}/publish", json=body
+        )
+        other_admin = identified_client(
+            tmp_path, ADMIN_EMAIL, publish_admin=PUBLISHER_EMAIL, github_token="t",
+            github_api_base=api,
+        ).post(f"/admin/api/submissions/{receipt['id']}/publish", json=body)
+
+    assert anonymous.status_code == 401
+    assert other_admin.status_code == 403
+    assert "owner" in other_admin.json()["detail"].lower()
+    assert state.requests == []
+
+
+def test_publish_needs_a_configured_token(tmp_path) -> None:
+    receipt = ready_draft(tmp_path)
+
+    response = owner_client(tmp_path).post(
+        f"/admin/api/submissions/{receipt['id']}/publish", json={"category": "baking"}
+    )
+
+    assert response.status_code == 503
+    assert "GitHub token" in response.json()["detail"]
+
+
+def test_publish_requires_a_usable_category_and_a_draft(tmp_path) -> None:
+    receipt = ready_draft(tmp_path)
+    with serve_stub(PUBLISH_INDEXES) as (state, api):
+        owner = owner_client(tmp_path, api)
+        invalid = owner.post(
+            f"/admin/api/submissions/{receipt['id']}/publish", json={"category": "dessert"}
+        )
+        blank = submit(public_client(tmp_path)).json()
+        missing = owner.post(
+            f"/admin/api/submissions/{blank['id']}/publish", json={"category": "baking"}
+        )
+
+    assert invalid.status_code == 422
+    assert missing.status_code == 409
+    assert state.requests == []
+
+
+def test_publish_rejects_a_cross_site_caller(tmp_path) -> None:
+    receipt = ready_draft(tmp_path)
+    with serve_stub(PUBLISH_INDEXES) as (state, api):
+        owner = owner_client(tmp_path, api)
+        owner.headers.update({"Origin": "https://evil.example"})
+        response = owner.post(
+            f"/admin/api/submissions/{receipt['id']}/publish", json={"category": "baking"}
+        )
+
+    assert response.status_code == 403
+    assert state.requests == []
+
+
+def test_publishing_commits_the_draft_and_records_it_on_the_submission(tmp_path) -> None:
+    receipt = ready_draft(tmp_path)
+    with serve_stub(PUBLISH_INDEXES) as (state, api):
+        owner = owner_client(tmp_path, api)
+        response = owner.post(
+            f"/admin/api/submissions/{receipt['id']}/publish", json={"category": "baking"}
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["path"] == "docs/recipes/baking/oat_milk_chocolate_pudding.md"
+        assert body["url"] == "/recipes/baking/oat_milk_chocolate_pudding/"
+        assert len(body["commit"]) == 40
+        assert state.ref == body["commit"]
+        assert state.files["docs/recipes/baking/oat_milk_chocolate_pudding.md"] == DRAFT
+        assert "Oat Milk Chocolate Pudding" in state.files["docs/recipes/baking/index.md"]
+        assert "Baking &amp; Sweets · 2 recipes" in state.files["docs/recipes/index.md"]
+
+        queued = owner.get("/admin/api/submissions").json()["submissions"][0]
+        publication = queued["publication"]
+        assert publication["commit"] == body["commit"]
+        assert publication["published_by"] == PUBLISHER_EMAIL
+        assert publication["category"] == "baking"
+        assert publication["url"] == "/recipes/baking/oat_milk_chocolate_pudding/"
+
+        again = owner.post(
+            f"/admin/api/submissions/{receipt['id']}/publish", json={"category": "baking"}
+        )
+        assert again.status_code == 409
+        assert len(state.commits) == 2  # initial plus the one publish
+
+
+def test_publish_reports_a_github_refusal_without_recording_it(tmp_path) -> None:
+    receipt = ready_draft(tmp_path)
+    with serve_stub(PUBLISH_INDEXES) as (state, api):
+        state.refuse = True
+        owner = owner_client(tmp_path, api)
+        response = owner.post(
+            f"/admin/api/submissions/{receipt['id']}/publish", json={"category": "baking"}
+        )
+        queued = owner.get("/admin/api/submissions").json()["submissions"][0]
+
+    assert response.status_code == 502
+    assert "GitHub" in response.json()["detail"]
+    assert "publication" not in queued

@@ -1357,6 +1357,11 @@
   padding: 0;
 }
 
+.cb-draft-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .6rem 0; align-items: center; }
+.cb-draft-actions select { border: 1px solid var(--cb-card-line); border-radius: 6px; padding: .45rem .5rem; background: #fff; color: var(--cb-ink); }
+.cb-publication { margin: .5rem 0; color: var(--cb-ink-soft); }
+.cb-publication-hint { margin: .4rem 0; color: var(--cb-ink-soft); font-size: .8rem; }
+
 .cb-selected-files li {
   align-items: center;
   background: var(--cb-cream);

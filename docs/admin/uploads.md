@@ -8,9 +8,16 @@ hide:
 
 <p class="cb-page-intro">
 Review the original photos, PDFs, notes, and links here. When automatic drafting is enabled,
-select Refresh to check the status, then download the Markdown draft when it’s ready.
-Check the ingredients, quantities, and steps against the originals before publishing.
+select Refresh to check the status, then download the Markdown draft or open a draft preview
+when it’s ready. Check the ingredients, quantities, and steps against the originals before publishing.
 If there’s no draft, use the originals as usual. Nothing is published automatically.
+</p>
+
+<p class="cb-page-intro">
+<b>Preview draft</b> opens a script-free reading view of the draft. When publishing is
+configured, the cookbook owner also sees <b>Publish to site</b>: pick a category and
+commit the draft to the site repository. The live site rebuilds in a few minutes.
+Only the owner account can publish; every other reviewer only gets the download and preview.
 </p>
 
 <div class="cb-upload-app" data-upload-app data-mode="admin">
