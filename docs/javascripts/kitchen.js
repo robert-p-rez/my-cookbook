@@ -5,6 +5,24 @@
   const ingredients = article.querySelector('h2[id^="ingredients"]');
   if (!ingredients) return;
 
+  const actions = document.createElement('nav');
+  actions.className = 'cb-recipe-shortcuts';
+  actions.setAttribute('aria-label', 'Recipe shortcuts');
+  const method = article.querySelector('h2#instructions, h2#directions, h2#method');
+  for (const [section, name] of [[ingredients, 'Ingredients'], [method, 'Method']]) {
+    if (!section) continue;
+    const link = document.createElement('a');
+    link.href = '#' + section.id;
+    link.textContent = name;
+    actions.append(link);
+  }
+  const print = document.createElement('button');
+  print.type = 'button';
+  print.textContent = 'Print recipe';
+  print.addEventListener('click', () => window.print());
+  actions.append(print);
+  article.querySelector('h1')?.after(actions);
+
   const items = [];
   for (let block = ingredients.nextElementSibling; block && !block.matches('h1,h2'); block = block.nextElementSibling) {
     if (block.matches('ul,ol')) {

@@ -154,7 +154,29 @@
   .cb-ingredient:focus-within { outline: 2px solid var(--md-typeset-a-color); outline-offset: 2px; }
 }
 @media print {
-  .cb-check-tools, .cb-ingredient input { display: none; }
+  .cb-check-tools, .cb-ingredient input, .cb-recipe-shortcuts { display: none; }
+}
+@media screen {
+  .cb-recipe-shortcuts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem;
+    margin-bottom: 1rem;
+  }
+  .md-typeset .cb-recipe-shortcuts > * {
+    display: inline-flex;
+    align-items: center;
+    background: var(--cb-paper);
+    color: var(--md-typeset-a-color);
+    border: 1px solid var(--cb-field-line);
+    border-radius: .35rem;
+    padding: .25rem .6rem;
+    min-height: 44px;
+    font-size: .8em;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cb-recipe-shortcuts > :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 }
 
 .md-header {
