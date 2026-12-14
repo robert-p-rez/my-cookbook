@@ -1,4 +1,3 @@
-
 ---
 title: Greek Beet Salad with Yogurt
 description: Roasted beets served over garlicky Greek yogurt with walnuts and fresh herbs.

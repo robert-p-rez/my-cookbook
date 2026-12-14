@@ -15,8 +15,7 @@ tags:
   - savory
 ---
 
-# 
-Mexican Picadillo
+# Mexican Picadillo
 
 This dinner is always on rotation at our house because it is so flavorful but comes together really easily. It is definitely a household favorite.
 

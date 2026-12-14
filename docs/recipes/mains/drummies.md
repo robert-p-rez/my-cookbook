@@ -1,4 +1,3 @@
-
 ---
 title: Sweet 'n Sticky Baked Chicken Drumsticks
 source: The Comfort of Cooking
@@ -13,7 +12,7 @@ tags:
 
 # Sweet 'n Sticky Baked Chicken Drumsticks
 
-Sweet, savory, and caramelized baked chicken drumsticks finished with a thick sticky glaze. :contentReference[oaicite:0]{index=0}
+Sweet, savory, and caramelized baked chicken drumsticks finished with a thick sticky glaze.
 
 ---
 

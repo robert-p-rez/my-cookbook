@@ -16,7 +16,7 @@ tags:
 
 # Morning Glory Muffins
 
-These cinnamon-spiced muffins are packed with whole wheat flour, apples, carrots, raisins, honey, and warm spices. They taste like a combination of apple cake, spice cake, and carrot cake—perfect for breakfast. :contentReference[oaicite:0]{index=0}
+These cinnamon-spiced muffins are packed with whole wheat flour, apples, carrots, raisins, honey, and warm spices. They taste like a combination of apple cake, spice cake, and carrot cake—perfect for breakfast.
 
 ---
 

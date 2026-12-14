@@ -15,7 +15,7 @@ tags:
 
 # Carrot Cake Pancakes
 
-These carrot cake pancakes are rich, warmly spiced, and topped with a maple cream cheese drizzle. :contentReference[oaicite:0]{index=0}
+These carrot cake pancakes are rich, warmly spiced, and topped with a maple cream cheese drizzle.
 
 ---
 

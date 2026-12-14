@@ -44,3 +44,24 @@ def test_jump_to_method_and_print_only_the_open_recipe(page, cookbook):
     expect(actions).to_be_hidden()
     expect(page.get_by_role('button', name='Reset checklist')).to_be_hidden()
     expect(page.locator('article h2#directions')).to_be_visible()
+
+
+def test_every_recipe_opens_with_a_title_readable_ingredients_and_method(page, cookbook, site):
+    root = urljoin(page.url, '/')
+    problems = []
+    recipes = sorted((site / 'recipes').glob('*/*/index.html'))
+    assert recipes
+    for recipe in recipes:
+        path = recipe.parent.relative_to(site).as_posix() + '/'
+        assert page.goto(urljoin(root, path)).ok
+        article = page.locator('article.md-content__inner')
+        if not article.locator('h1').inner_text().strip():
+            problems.append(f'{path}: blank title')
+        if not article.get_by_role('checkbox').count():
+            problems.append(f'{path}: no ingredient checklist')
+        if not article.locator('.cb-recipe-shortcuts a', has_text='Method').count():
+            problems.append(f'{path}: no method shortcut')
+        content = article.inner_text()
+        if ':contentReference[' in content or 'oaicite:' in content or '\ntitle:' in content:
+            problems.append(f'{path}: raw metadata or citation in recipe')
+    assert not problems, '\n'.join(problems)

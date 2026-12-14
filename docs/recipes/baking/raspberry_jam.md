@@ -17,7 +17,7 @@ tags:
 
 # Easy Raspberry Jam (No Pectin)
 
-A simple **3-ingredient raspberry jam** that is sweet, tangy, and beginner-friendly. This recipe uses no added pectin and can be stored in the fridge, freezer, or canned for long-term storage. :contentReference[oaicite:0]{index=0}
+A simple **3-ingredient raspberry jam** that is sweet, tangy, and beginner-friendly. This recipe uses no added pectin and can be stored in the fridge, freezer, or canned for long-term storage.
 
 ---
 

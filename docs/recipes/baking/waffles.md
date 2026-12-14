@@ -14,7 +14,7 @@ tags:
 
 # Classic Waffles
 
-These waffles turn out **light, crisp, and golden**. Perfect for breakfast any day of the week. :contentReference[oaicite:0]{index=0}
+These waffles turn out **light, crisp, and golden**. Perfect for breakfast any day of the week.
 
 ---
 

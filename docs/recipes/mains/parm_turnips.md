@@ -17,7 +17,7 @@ tags:
 
 # Parmesan Crusted Crushed Turnips
 
-A delicious, crispy, low-carb alternative to crushed potatoes with a golden Parmesan crust. :contentReference[oaicite:0]{index=0}
+A delicious, crispy, low-carb alternative to crushed potatoes with a golden Parmesan crust.
 
 ---
 

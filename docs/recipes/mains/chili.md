@@ -15,7 +15,7 @@ tags:
 
 # Easy Homemade Chili
 
-A simple and hearty chili that comes together quickly and pairs perfectly with cornbread or tortilla chips. :contentReference[oaicite:0]{index=0}
+A simple and hearty chili that comes together quickly and pairs perfectly with cornbread or tortilla chips.
 
 ---
 

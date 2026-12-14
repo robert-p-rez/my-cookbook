@@ -15,7 +15,7 @@ tags:
 
 # Purple Radish Salad
 
-A quick and refreshing daikon radish salad with a tangy, slightly sweet sesame dressing. :contentReference[oaicite:0]{index=0}
+A quick and refreshing daikon radish salad with a tangy, slightly sweet sesame dressing.
 
 ---
 
