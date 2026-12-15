@@ -18,6 +18,7 @@ slow mornings, shared tables, and keeping something good on the counter.
   <a href="carrot_pancake/">Carrot Cake Pancakes</a>
   <a href="waffles/">Classic Waffles</a>
   <a href="raspberry_jam/">Easy Raspberry Jam</a>
+  <a href="french_onion_chicken/">French Onion Chicken</a>
   <a href="gingered_sweet_potato_and_apple_cobbler/">Gingered Sweet Potato and Apple Cobbler</a>
   <a href="002_honey_cornbread/">Honey Cream Cornbread</a>
   <a href="mg2/">Morning Glory Muffins</a>
