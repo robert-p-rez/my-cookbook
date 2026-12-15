@@ -21,16 +21,28 @@ def convert(directory, manifest, key, model):
         raise Rejected from None
 
 
-def draft_title(path):
-    """The name the parser wrote into the draft's frontmatter, if readable."""
+def draft_metadata(path):
+    """Read only the generated JSON-quoted display fields, never the recipe body."""
+    fields = {"title": ""}
     try:
-        for line in path.read_text(encoding="utf-8").splitlines()[:8]:
-            if line.startswith("title:"):
-                parsed = json.loads(line[len("title:"):].strip())
-                return parsed if isinstance(parsed, str) else ""
-    except (OSError, ValueError):
+        with path.open(encoding="utf-8") as stream:
+            if stream.readline().strip() != "---":
+                return fields
+            for line in stream:
+                if line.strip() == "---":
+                    break
+                name, _, raw = line.partition(":")
+                if name not in ("title", "description"):
+                    continue
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(parsed, str) and parsed.strip():
+                    fields[name] = parsed.strip()
+    except (OSError, UnicodeError):
         pass
-    return ""
+    return fields
 
 
 def generation(directory):
@@ -40,7 +52,7 @@ def generation(directory):
         return {
             "status": "ready",
             "url": f"/admin/api/submissions/{directory.name}/recipe.md",
-            "title": draft_title(recipe),
+            **draft_metadata(recipe),
         }
     if not job.is_dir():
         return None

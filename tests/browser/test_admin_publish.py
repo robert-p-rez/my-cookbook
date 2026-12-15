@@ -22,10 +22,13 @@ SUBMISSION_ID = "cd" * 16
 
 RECIPE = """---
 title: "Oat Milk Chocolate Pudding"
+description: "Oat milk and cocoa are stirred together and chilled until set."
 tags: ["dessert", "chocolate"]
 ---
 
 # Oat Milk Chocolate Pudding
+
+Oat milk and cocoa are stirred together and chilled until set.
 
 ## Ingredients
 
@@ -164,6 +167,9 @@ def open_admin(page, admin_site, who):
 def test_owner_previews_and_publishes_a_draft(page, admin_site):
     open_admin(page, admin_site, OWNER)
 
+    description = "Oat milk and cocoa are stirred together and chilled until set."
+    expect(page.locator(".cb-submission-card").get_by_text(description, exact=True)).to_be_visible()
+
     expect(page.get_by_role("link", name="Download Markdown draft")).to_be_visible()
     preview = page.get_by_role("link", name="Preview draft")
     expect(preview).to_be_visible()
@@ -174,6 +180,7 @@ def test_owner_previews_and_publishes_a_draft(page, admin_site):
     draft = tab.value
     draft.wait_for_load_state()
     expect(draft.locator("h1")).to_have_text("Oat Milk Chocolate Pudding")
+    expect(draft.locator("h1 + p")).to_have_text(description)
     expect(draft.get_by_text("Draft preview — not published yet")).to_be_visible()
 
     page.on("dialog", lambda dialog: dialog.accept())

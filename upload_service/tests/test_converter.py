@@ -78,6 +78,28 @@ def test_image_converts_to_cookbook_format_without_caller_metadata(tmp_path, upl
     assert content[1]['image_url'] == 'data:image/png;base64,aW1n'
 
 
+def test_description_is_requested_and_rendered_under_the_title(tmp_path, upload, provider, converter):
+    description = 'Cornmeal cakes are cooked on a hot griddle until golden.'
+    provider.respond(recipe=dict(RECIPE, description=description, instructions=['Cook on a hot griddle until golden.']))
+    md = converter.generate_recipe(tmp_path, upload, KEY, MODEL)
+    assert 'description' in provider.payload['instructions']
+    assert f'description: "{description}"\n' in md
+    assert f'# Corn cakes\n\n{description}\n\n## Ingredients' in md
+    provider.connection.request.assert_called_once()
+
+
+@pytest.mark.parametrize('description', [
+    None, ['not text'], '   ', 'x' * 181, 'Corn cakes', 'More at https://example.org',
+    'Email me@example.org', 'Cakes [click](javascript:alert(1))', 'Cakes <img src=x>',
+    'Cakes\n## Ingredients', 'Cakes {onclick=run()}', '## New section', 'Cakes\x00',
+])
+def test_bad_description_is_omitted_without_losing_the_draft(
+        tmp_path, upload, provider, converter, description):
+    original = converter.generate_recipe(tmp_path, upload, KEY, MODEL)
+    provider.respond(recipe=dict(RECIPE, description=description))
+    assert converter.generate_recipe(tmp_path, upload, KEY, MODEL) == original
+
+
 def test_pdf_uses_file_data_in_attachment_order(tmp_path, upload, provider, converter):
     pdf_name = '02-aabbccddeeff.pdf'
     (tmp_path / pdf_name).write_bytes(b'pdf')

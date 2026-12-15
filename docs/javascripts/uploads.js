@@ -599,6 +599,9 @@
       const generation = submission.generation;
       if (generation?.status === "ready" &&
           generation.url === `/admin/api/submissions/${encodeURIComponent(submission.id)}/recipe.md`) {
+        if (generation.description) {
+          card.append(makeElement("p", "cb-draft-description", generation.description));
+        }
         const actions = makeElement("div", "cb-draft-actions");
         const link = makeElement("a", "md-button", "Download Markdown draft");
         link.href = generation.url;
